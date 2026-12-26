@@ -12,7 +12,14 @@
 dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 ```
 
-仓库不提交 `node_modules`。如果是从本地 clone 后以路径/link 方式安装，请先在插件目录执行 `npm ci --omit=dev` 安装运行时依赖 `zod`，再重启 DSH；通过上面的 `github:` 方式安装时由 pnpm 处理依赖。
+仓库不提交 `node_modules`。如果从本地 clone 后以路径/link 方式安装，请先在插件目录准备依赖和构建：
+
+```powershell
+npm ci
+npm run build
+```
+
+然后用 DSH 侧边栏的 **插件（Plugins）→ 添加插件** 填入该本地目录，或使用等价的本地路径/link 安装方式，完成后重启 DSH。只是原样运行已提交的 `dist`、不改源码时，执行 `npm ci --omit=dev` 即可；此后若要改 `src`，请再执行完整的 `npm ci`、`npm run build` 并重启。通过上面的 `github:` 方式安装时由 pnpm 处理依赖；仅修改文档不需要重新构建。
 
 默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
 - 通过带星号/圆点遮罩的密码框填写或清除 API Key（走 DSH 官方 `credentials` 服务**只写存入本机 `$DSH_HOME/.credentials.yaml`**，不写入 `cordis.patch.yml`，不回显明文，也不会进入 Git 仓库）；

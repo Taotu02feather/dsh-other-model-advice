@@ -12,6 +12,8 @@
 dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 ```
 
+仓库不提交 `node_modules`。如果是从本地 clone 后以路径/link 方式安装，请先在插件目录执行 `npm ci --omit=dev` 安装运行时依赖 `zod`，再重启 DSH；通过上面的 `github:` 方式安装时由 pnpm 处理依赖。
+
 默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
 - 通过带星号/圆点遮罩的密码框填写或清除 API Key（走 DSH 官方 `credentials` 服务**只写存入本机 `$DSH_HOME/.credentials.yaml`**，不写入 `cordis.patch.yml`，不回显明文，也不会进入 Git 仓库）；
 - 在 API Key 区域下方、顾问模型选择上方查看 **订阅额度状态** 卡片：M Plan 周额度与 5 小时窗口额度的进度条、已用百分比、状态、本地化重置时间及快照时间。右上角 **刷新** 会触发一次额度查询；保存或清除 API Key 后自动重新拉取。卡片会标明缓存快照、已刷新、过期快照、未配置凭据或请求失败，请求失败不影响下方配置表单；

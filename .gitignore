@@ -1,0 +1,21 @@
+# Public tree is an allowlist. Everything not named here stays local.
+*
+!/.gitignore
+!/LICENSE
+!/NOTICE
+!/README.md
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/tsconfig.build.json
+!/cordis.patch.yml
+!/icon.svg
+!/locale/
+!/locale/en.json
+!/locale/zh.json
+!/docs/
+!/docs/advisor-charter.md
+!/src/
+!/src/**
+!/dist/
+!/dist/**

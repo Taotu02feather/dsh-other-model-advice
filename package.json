@@ -1,0 +1,51 @@
+{
+  "name": "dsh-other-model-advice",
+  "version": "0.1.0",
+  "description": "Host-only DSH plugin for asking a separately configured advisory model with persistent, cache-aware context.",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "dist",
+    "src",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "docs/advisor-charter.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Taotu02feather",
+  "engines": {
+    "dsh": "^0.3.0-rc.5",
+    "node": ">=24.22.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

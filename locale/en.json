@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Other-model advice",
+    "description": "Ask a separately configured advisory model for a second opinion, with explicit context selection, persistent threads, usage limits, and cache-aware requests.",
+    "detail": "README.md"
+  }
+}

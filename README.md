@@ -1,0 +1,59 @@
+# dsh-other-model-advice
+
+一个只在 Host 侧运行的 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见。主模型自己裁决要提供哪些片段；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒，以及缓存感知的请求重建。不需要客户端插件。
+
+要求 DeepSeek Harness `0.3.0-rc.5`、Node `>=24.22.3`。本包面向自带 MiniMax Go/M Plan 订阅额度的用户；只调用你配置的顾问接口和同一订阅的额度接口，不提供普通按量 Key 回退，也不会升级、购买或自动切换套餐。
+
+## 安装与凭据
+
+从 Git 仓库安装到 DSH profile（也可在 DSH 的插件管理界面填仓库地址）：
+
+```sh
+dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
+```
+
+默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。把真实 Key 放进 DSH 官方凭据层，例如在你启动 DSH 的环境里设置它，或写入 `$DSH_HOME/.env` / DSH 凭据界面；插件只通过 DSH 凭据服务解析这个引用名，不读取值、不落盘、不写进日志。**未配置时插件仍可加载，引用会返回可读的降级说明，不发起顾问调用。**
+
+可选地通过 DSH profile 的插件配置覆盖以下字段（不必改 DSH 的其他 provider 条目）：
+
+```yaml
+- id: dsh-other-model-advice
+  config:
+    region: cn                 # cn（默认）或 global
+    defaultModel: MiniMax-M4   # 随包默认；可换成 allowedModels 里的任一模型
+    allowedModels: [MiniMax-M4]
+    credentialRef: MINIMAX_M_PLAN_API_KEY
+```
+
+- `region` 选择默认国内站或国际站；也可用 `baseUrl` / `quotaUrl` 显式覆盖。`api` 当前只实现 `anthropic-messages`，`providerId` 当前为 `minimax`；未知或不支持的协议会在加载时报配置错误，未来 provider 通过适配器扩展。
+- `modelMeta` 可为每个允许的模型标注 `contextWindow`、`reasoning`、`note`，并原样保留额外展示字段；不调用提供商校验模型是否存在。`advisor_models` 不访问网络。
+- `defaultModel` 必须在 `allowedModels` 中；`advisor_default_model` 只持久化本地默认值覆盖，不改配置文件，也不要求模型是某个固定名字。
+- `credentialRef` 只接受环境变量式引用名，不能是原始 Key。`refreshMs`（默认 60000）、`requestTimeoutMs`（30000）、`nearResetHours`（24）、`maxTurns`（40）、`maxContextChars`（12000）、`maxRefChars`（4000）、`maxOutputChars`（1200）、`compactionSummaryMaxChars`（800）、`maxArchivedContexts`（20）、`promptOrder`（900）可调。
+- `injectCharter`、`injectQuota` 默认开启，分别注入章程与额度快照。`explicitCacheControl` 默认开启，仅在出站副本的最后一条 user 文本块加显式缓存标记；若配置的端点不接受该标记，可设为 `false`，仍会使用提供商自己的被动前缀缓存（若其支持）。
+- `charterPath` 默认指向包内 `docs/advisor-charter.md`，按包根解析，不随工作目录变。源文件缺失或为空时使用内置的简短降级章程，不抛错。`ledgerPath` 显式设置时相对路径按 `DSH_HOME` 解析；固定数据路径永远不以当前工作区为基准。
+
+## 给主模型的工具
+
+- `advisor_ask`：`question`；可选 `model`、`mode`（解读/方案/推导/评审）、`effort`（low/medium/high/max）、`maxOutputChars`、`context`、`context_excerpts`、`context_refs`。**上下文由主模型自主挑选**：`context_excerpts` 接入选定的主对话或代码片段，`context_refs` 指定可读的 `path` 或 `path:start-end`（相对主会话 cwd），两者合计受 `maxRefChars` 限制；引用经 DSH 文件服务读取并标注/截断，疑似凭据或私钥文件会被拒绝。不要把密钥放进问题、摘录或引用。返回回答、实际模型、上下文身份、`usage`（含 `cacheRead`/`cacheCreate`）、累计 `cacheHitRate`、`callId`、说明；正常调用还会追加账本。
+- `advisor_models`：当前允许的模型、能力元数据、当前默认值、主会话最近实际使用的模型。
+- `advisor_default_model`：修改持久化的默认模型覆盖，受 `allowedModels` 限制。
+- `advisor_quota`：返回统一额度快照与建议。默认只读当前后台快照；`refresh: true` 才主动请求额度接口。无可信数据时是 unknown，不把未知当 0%；失败保留最后成功值并标 stale。
+- `advisor_log`：用 `callId` 追加用途、是否采纳及短备注到账本（只追加，不改原行）。不要写密钥或大段内容。
+- `advisor_context`：`status` / `list` / `compact` / `reset`。只显示元数据与计数，不倾倒整段历史；归档数量受 `maxArchivedContexts` 限制。
+
+同一主 DSH 会话内，省略 `context` 或设为 `keep` 会续用当前逻辑上下文；`context: "new"` 归档旧上下文、创建新的逻辑上下文并交接最多 200 字符的摘要；其他名称是会话内独立的命名上下文。切换模型或 provider/接口时旧上下文归档、新建一代并交接短摘要，不把旧模型的历史伪装成同一前缀。不同主会话之间不共享上下文，默认模型覆盖则是本机全局的。
+
+## 上下文、缓存与账本
+
+- 所有上下文归属发起调用的主 DSH 会话，持久化在官方 `storageDomain`（domain `dsh_other_model_advice`）内：按逻辑上下文和代数保存元数据、不可变 turn、完整助手内容（含 `thinking`/签名）；失败或超时的 ask 不写入半轮。成功追问会把历史原样回放，并把缓存标记只加到临时请求副本，不污染已存储历史。
+- 顾问的固定系统指令在首次创建上下文时快照并保存；模式、长度、effort、动态补丁与压缩摘要只进入 user 内容，不改变这个前缀。提供商返回的真实缓存读取/创建计数决定命中率，插件不虚构缓存命中。
+- 轮次或字符超过阈值时自动压缩：用同一上下文当前模型和同一系统快照，把较早前缀变成有上限的摘要检查点，保留最近的完整轮次；可手动 `compact`。系统快照虽不变，但压缩改写了历史后缀，旧后缀缓存会失效并需重新预热；不保证旧缓存读取。
+- 账本只含元数据，默认 `$DSH_HOME/data/dsh-other-model-advice/ledger.jsonl`（目录和文件使用私有权限）。自动 ask 行含模型、上下文名、四项 token 计数、时间、`callId` 与当前用量百分比；压缩摘要另有 compaction 行；`advisor_log` 追加采用记录。问题和回答正文不写账本。
+
+额度提醒按周额度已用比例（以及本地预算估算，若将来启用账单预算适配）分档：约 60–80% 谨慎，超过 80% 节约，超过 95% 且接近重置时优先落盘关键结论；周额度不结转。5 小时窗口只反映部分模型余量，不能据此断言所有模型受限。插件只给建议，不自动升级、购买、换模型或扣其他收费接口。
+
+## 已知未在开发时验证
+
+包内源码、类型检查和离线单元测试已覆盖请求构造、重试/失败、上下文与压缩、账本、凭据缺失和存储规则。**真实 MiniMax Go/M Plan Key 的联网调用、实际额度响应与 `cacheRead`/`cacheCreate` 命中，需要你配置订阅凭据后再验证**；未验证前不会把这些写成已通过。`maxOutputChars` 是提示性软限制，不是硬截断保证。
+
+许可证：MITNC-2.0 r2.2，见 `LICENSE` 与 `NOTICE`；该许可不向 Anthropic 授予权利，亦不允许 Claude 接触受约束材料。

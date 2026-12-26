@@ -1,0 +1,177 @@
+import { homedir } from 'node:os';
+import { isAbsolute, join, normalize, resolve } from 'node:path';
+export const REGIONS = ['cn', 'global'];
+export const CN_BASE_URL = 'https://api.minimax.cn/anthropic';
+export const GLOBAL_BASE_URL = 'https://api.minimax.io/anthropic';
+export const CN_QUOTA_URL = 'https://api.minimax.cn/backend/account/token_plan/remains_percent';
+export const GLOBAL_QUOTA_URL = 'https://api.minimax.io/backend/account/token_plan/remains_percent';
+const CREDENTIAL_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export class ConfigError extends Error {
+    constructor(message) {
+        super(`dsh-other-model-advice configuration: ${message}`);
+        this.name = 'ConfigError';
+    }
+}
+export function expandHomePath(value, homeDir = homedir()) {
+    if (value === '~')
+        return homeDir;
+    if (value.startsWith('~/') || value.startsWith('~\\'))
+        return join(homeDir, value.slice(2));
+    return value;
+}
+/** DSH_HOME is authoritative; otherwise use the per-user default ~/.dsh, never cwd. */
+export function resolveDshHome(env = process.env, homeDir = homedir()) {
+    const raw = env.DSH_HOME;
+    if (typeof raw === 'string' && raw.trim() !== '') {
+        const expanded = expandHomePath(raw.trim(), homeDir);
+        return isAbsolute(expanded) ? normalize(expanded) : resolve(homeDir, expanded);
+    }
+    return resolve(homeDir, '.dsh');
+}
+export function defaultLedgerPath(dshHome) {
+    return join(dshHome, 'data', 'dsh-other-model-advice', 'ledger.jsonl');
+}
+function objectValue(value, label) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new ConfigError(`${label} must be an object`);
+    }
+    return value;
+}
+function textValue(value, fallback, label, allowEmpty = false) {
+    if (value === undefined)
+        return fallback;
+    if (typeof value !== 'string')
+        throw new ConfigError(`${label} must be a string`);
+    const trimmed = value.trim();
+    if (!allowEmpty && trimmed === '')
+        throw new ConfigError(`${label} must not be empty`);
+    return trimmed;
+}
+function booleans(source, key, fallback) {
+    const value = source[key];
+    if (value === undefined)
+        return fallback;
+    if (typeof value !== 'boolean')
+        throw new ConfigError(`${key} must be a boolean`);
+    return value;
+}
+function integer(source, key, fallback, minimum) {
+    const value = source[key] ?? fallback;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) {
+        throw new ConfigError(`${key} must be an integer >= ${minimum}`);
+    }
+    return value;
+}
+function urlValue(value, label) {
+    let url;
+    try {
+        url = new URL(value);
+    }
+    catch {
+        throw new ConfigError(`${label} must be an absolute http(s) URL`);
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new ConfigError(`${label} must use http or https`);
+    }
+    if (url.username || url.password)
+        throw new ConfigError(`${label} must not contain credentials`);
+    return value.replace(/\/+$/, '');
+}
+function copyModelMeta(raw) {
+    if (raw === undefined)
+        return {};
+    const input = objectValue(raw, 'modelMeta');
+    const out = {};
+    for (const [model, value] of Object.entries(input)) {
+        const item = objectValue(value, `modelMeta.${model}`);
+        if (item.contextWindow !== undefined && (typeof item.contextWindow !== 'number' || !Number.isFinite(item.contextWindow) || item.contextWindow <= 0)) {
+            throw new ConfigError(`modelMeta.${model}.contextWindow must be a positive number`);
+        }
+        if (item.reasoning !== undefined && typeof item.reasoning !== 'boolean' && typeof item.reasoning !== 'string') {
+            throw new ConfigError(`modelMeta.${model}.reasoning must be a boolean, string, or omitted`);
+        }
+        if (item.note !== undefined && typeof item.note !== 'string') {
+            throw new ConfigError(`modelMeta.${model}.note must be a string`);
+        }
+        out[model] = structuredClone(item);
+    }
+    return out;
+}
+export function resolveConfig(raw, deps = {}) {
+    const input = raw === undefined || raw === null ? {} : objectValue(raw, 'config');
+    const regionRaw = textValue(input.region, 'cn', 'region');
+    if (regionRaw !== 'cn' && regionRaw !== 'global')
+        throw new ConfigError("region must be 'cn' or 'global'");
+    const region = regionRaw;
+    if (input.providerId !== undefined && input.providerId !== 'minimax') {
+        throw new ConfigError("providerId 'minimax' is the only implemented adapter in this version; other providers need a new adapter");
+    }
+    if (input.api !== undefined && input.api !== 'anthropic-messages') {
+        throw new ConfigError("api 'anthropic-messages' is the only implemented protocol in this version");
+    }
+    const defaultModel = textValue(input.defaultModel, 'MiniMax-M4', 'defaultModel');
+    let allowed;
+    if (input.allowedModels === undefined) {
+        allowed = ['MiniMax-M4'];
+    }
+    else if (!Array.isArray(input.allowedModels) || input.allowedModels.length === 0 || input.allowedModels.some((v) => typeof v !== 'string' || v.trim() === '')) {
+        throw new ConfigError('allowedModels must be a non-empty array of non-empty model ids');
+    }
+    else {
+        allowed = input.allowedModels.map((v) => v.trim());
+    }
+    if (new Set(allowed).size !== allowed.length)
+        throw new ConfigError('allowedModels must not contain duplicates');
+    if (!allowed.includes(defaultModel))
+        throw new ConfigError('defaultModel must be included in allowedModels');
+    const credentialRef = textValue(input.credentialRef, 'MINIMAX_M_PLAN_API_KEY', 'credentialRef');
+    if (!CREDENTIAL_REF_RE.test(credentialRef)) {
+        throw new ConfigError('credentialRef must be an environment-variable style reference name, never a raw key');
+    }
+    const base = region === 'cn' ? CN_BASE_URL : GLOBAL_BASE_URL;
+    const quota = region === 'cn' ? CN_QUOTA_URL : GLOBAL_QUOTA_URL;
+    const baseUrl = urlValue(textValue(input.baseUrl, '', 'baseUrl', true) || base, 'baseUrl');
+    const quotaUrl = urlValue(textValue(input.quotaUrl, '', 'quotaUrl', true) || quota, 'quotaUrl');
+    const homeDir = deps.homeDir ?? homedir();
+    const dshHome = resolveDshHome(deps.env ?? process.env, homeDir);
+    const configuredLedger = textValue(input.ledgerPath, '', 'ledgerPath', true);
+    let ledgerPath;
+    if (configuredLedger === '') {
+        ledgerPath = defaultLedgerPath(dshHome);
+    }
+    else {
+        const expanded = expandHomePath(configuredLedger, homeDir);
+        ledgerPath = isAbsolute(expanded) ? normalize(expanded) : resolve(dshHome, expanded);
+    }
+    const promptOrder = input.promptOrder ?? 900;
+    if (typeof promptOrder !== 'number' || !Number.isFinite(promptOrder)) {
+        throw new ConfigError('promptOrder must be a finite number');
+    }
+    return {
+        providerId: 'minimax',
+        region,
+        baseUrl,
+        api: 'anthropic-messages',
+        defaultModel,
+        allowedModels: allowed,
+        modelMeta: copyModelMeta(input.modelMeta),
+        credentialRef,
+        quotaUrl,
+        refreshMs: integer(input, 'refreshMs', 60000, 5000),
+        charterPath: textValue(input.charterPath, 'docs/advisor-charter.md', 'charterPath'),
+        ledgerPath,
+        injectCharter: booleans(input, 'injectCharter', true),
+        injectQuota: booleans(input, 'injectQuota', true),
+        promptOrder,
+        maxTurns: integer(input, 'maxTurns', 40, 2),
+        maxContextChars: integer(input, 'maxContextChars', 12000, 200),
+        maxRefChars: integer(input, 'maxRefChars', 4000, 0),
+        maxOutputChars: integer(input, 'maxOutputChars', 1200, 100),
+        requestTimeoutMs: integer(input, 'requestTimeoutMs', 30000, 1000),
+        maxArchivedContexts: integer(input, 'maxArchivedContexts', 20, 0),
+        compactionSummaryMaxChars: integer(input, 'compactionSummaryMaxChars', 800, 64),
+        nearResetHours: integer(input, 'nearResetHours', 24, 1),
+        explicitCacheControl: booleans(input, 'explicitCacheControl', true),
+        dshHome,
+    };
+}

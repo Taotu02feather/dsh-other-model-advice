@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-other-model-advice
+      name: dsh-other-model-advice
+      config: {}

@@ -2,7 +2,7 @@
 
 一个 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见（含结构化补丁建议）。主模型自己裁决要提供哪些片段，并在核对后负责落地修改与验证；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒、缓存感知的请求重建，以及 DSH 插件页内的自带配置面板（星号遮罩填写 API Key、查看订阅额度状态卡片与增删/切换模型）。
 
-要求 DeepSeek Harness `0.3.0-rc.5`、Node `>=24.22.3`。本包面向自带 MiniMax Go/M Plan 订阅额度的用户；只调用你配置的顾问接口和同一订阅的额度接口，不提供普通按量 Key 回退，也不会升级、购买或自动切换套餐。
+要求 DeepSeek Harness `0.3.0-rc.5`、Node `>=24.22.3`。插件把主模型与顾问模型解耦，模型名称、允许清单、凭据引用和区域端点均由配置决定，不写死某个主模型或顾问模型。当前版本内置的默认适配器面向 MiniMax 订阅接口（Go/M Plan）；后续其他兼容协议可通过适配器扩展。插件只调用你配置的顾问接口及同一订阅的额度接口，当前内置适配器不提供普通按量 Key 回退，也不会自动升级、购买或切换套餐。
 
 ## 安装与凭据
 
@@ -21,16 +21,17 @@ npm run build
 
 然后用 DSH 侧边栏的 **插件（Plugins）→ 添加插件** 填入该本地目录，或使用等价的本地路径/link 安装方式，完成后重启 DSH。只是原样运行已提交的 `dist`、不改源码时，执行 `npm ci --omit=dev` 即可；此后若要改 `src`，请再执行完整的 `npm ci`、`npm run build` 并重启。通过上面的 `github:` 方式安装时由 pnpm 处理依赖；仅修改文档不需要重新构建。
 
-主模型（尤其是 DeepSeek Flash）与 MiniMax 的联动方法见 [DeepSeek Flash × MiniMax 联动方法](docs/deepseek-flash-minimax-collaboration.md)：遇到困难问题主动询问外部顾问，每次调用前先查额度，额度充足时尽量多用，剩余不足 5% 时仍可用但缩小单次任务，并把核验后的顾问内容直接融入自己的输出。
+主模型与外部顾问的通用联动方法见 [主模型 × 外部顾问联动说明](docs/deepseek-flash-minimax-collaboration.md)：遇到困难问题主动询问外部顾问，每次调用前先查额度，额度充足时尽量多用，剩余不足 5% 时仍可用但缩小单次任务，并把核验后的顾问内容直接融入自己的输出。文中的 DeepSeek Flash 与 MiniMax 只是当前具体示例，不限制其他模型接入。
 
-默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
+当前内置适配器的默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`（引用名可在高级设置里换）。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
+
 - 通过带星号/圆点遮罩的密码框填写或清除 API Key（走 DSH 官方 `credentials` 服务**只写存入本机 `$DSH_HOME/.credentials.yaml`**，不写入 `cordis.patch.yml`，不回显明文，也不会进入 Git 仓库）；
-- 在 API Key 区域下方、顾问模型选择上方查看 **订阅额度状态** 卡片：M Plan 周额度与 5 小时窗口额度的进度条、已用百分比、状态、本地化重置时间及快照时间。右上角 **刷新** 会触发一次额度查询；保存或清除 API Key 后自动重新拉取。卡片会标明缓存快照、已刷新、过期快照、未配置凭据或请求失败，请求失败不影响下方配置表单；
-- 增删 `allowedModels`、下拉切换默认顾问模型（不限 M4，MiniMax 发布新模型可直接添加）、切换国内站/国际站与缓存/注入开关，保存后即时生效。
+- 在 API Key 区域下方、顾问模型选择上方查看 **订阅额度状态** 卡片：当前适配器展示订阅周额度与 5 小时窗口额度的进度条、已用百分比、状态、本地化重置时间及快照时间。右上角 **刷新** 会触发一次额度查询；保存或清除 API Key 后自动重新拉取。卡片会标明缓存快照、已刷新、过期快照、未配置凭据或请求失败，请求失败不影响下方配置表单；
+- 增删 `allowedModels`、下拉切换默认顾问模型（模型清单由配置决定，新增模型可直接添加）、切换国内站/国际站与缓存/注入开关，保存后即时生效。
 
 当 DSH 部署提供官方 `webServer` 时，Host 通过可选依赖注册精确路由 `GET /api/dsh-other-model-advice/quota`（`auth: 'required'` 并再次校验 owner principal，`Cache-Control: no-store`）；默认只读后台缓存，`?refresh=1` 才触发一次额度刷新。响应只包含白名单字段的脱敏 `snapshot`（周/5 小时用量、重置时间、状态、`source`、`stale`、`fetchedAt`、`error`）与 `advice`，绝不返回任何密钥或凭据明文。没有 `webServer` 时自动跳过；卸载或 HMR 时由 scoped effect 注销路由。
 
-也可在启动环境或 `$DSH_HOME/.env` 中设置 `MINIMAX_M_PLAN_API_KEY`；插件只通过 DSH 凭据服务解析引用名，不落盘、不写进日志。**未配置时插件仍可加载，调用会返回可读的降级说明，不发起顾问调用。**
+也可在启动环境或 `$DSH_HOME/.env` 中按当前凭据引用名设置 Key；插件只通过 DSH 凭据服务解析引用名，不落盘、不写进日志。**未配置时插件仍可加载，调用会返回可读的降级说明，不发起顾问调用。**
 
 可选地通过 DSH profile 的插件配置覆盖以下字段（不必改 DSH 的其他 provider 条目）：
 
@@ -38,12 +39,12 @@ npm run build
 - id: dsh-other-model-advice
   config:
     region: cn                 # cn（默认）或 global
-    defaultModel: MiniMax-M4   # 随包默认；可换成 allowedModels 里的任一模型
-    allowedModels: [MiniMax-M4]
-    credentialRef: MINIMAX_M_PLAN_API_KEY
+    defaultModel: <model-id>   # 必须在 allowedModels 中；当前内置适配器的默认值见插件页
+    allowedModels: [<model-id>]
+    credentialRef: <CREDENTIAL_REF>
 ```
 
-- `region` 选择默认国内站或国际站；也可用 `baseUrl` / `quotaUrl` 显式覆盖。`api` 当前只实现 `anthropic-messages`，`providerId` 当前为 `minimax`；未知或不支持的协议会在加载时报配置错误，未来 provider 通过适配器扩展。
+- `region` 选择默认国内站或国际站；也可用 `baseUrl` / `quotaUrl` 显式覆盖。`api` 当前只实现 `anthropic-messages`，`providerId` 当前仅支持内置适配器（默认 `minimax`）；其他 provider 需新增适配器。未知或不支持的协议会在加载时报配置错误。
 - `modelMeta` 可为每个允许的模型标注 `contextWindow`、`reasoning`、`note`，并原样保留额外展示字段；不调用提供商校验模型是否存在。`advisor_models` 不访问网络。
 - `defaultModel` 必须在 `allowedModels` 中；`advisor_default_model` 只持久化本地默认值覆盖，不改配置文件，也不要求模型是某个固定名字。
 - `credentialRef` 只接受环境变量式引用名，不能是原始 Key。`refreshMs`（默认 60000）、`nearResetHours`（24）、`maxTurns`（40）、`maxContextChars`（12000）、`maxRefChars`（4000）、`compactionSummaryMaxChars`（800）、`maxArchivedContexts`（20）、`promptOrder`（900）可调。运行预算也可在插件页「高级设置」里直接调整：`defaultEffort`（默认 `high`）、`backgroundByDefault`（默认 `true`）、`maxOutputChars`（默认 4000），以及**前台调用**的 `requestTimeoutMs`（low 档兼旧配置，默认 30000 毫秒）、`mediumTimeoutMs`（90000）、`highTimeoutMs`（180000）、`maxTimeoutMs`（300000）。
@@ -73,6 +74,6 @@ npm run build
 
 ## 已知未在开发时验证
 
-包内源码、类型检查和离线单元测试已覆盖请求构造、重试/失败、上下文与压缩、账本、凭据缺失、存储规则、额度路由的认证/刷新/脱敏/注销、额度卡片状态，以及后台任务句柄/完成结果/取消/不设超时、effort 分档前台超时和续聊。**真实 MiniMax Go/M Plan Key 的联网调用、实际额度响应、后台任务实机与 `cacheRead`/`cacheCreate` 命中，需要配置订阅凭据并重载插件后验证**；浏览器中的最终视觉仍需安装并重载插件后确认。`maxOutputChars` 是提示性软限制，不是硬截断保证。
+包内源码、类型检查和离线单元测试已覆盖请求构造、重试/失败、上下文与压缩、账本、凭据缺失、存储规则、额度路由的认证/刷新/脱敏/注销、额度卡片状态，以及后台任务句柄/完成结果/取消/不设超时、effort 分档前台超时和续聊。**真实顾问订阅凭据的联网调用、实际额度响应、后台任务实机与 `cacheRead`/`cacheCreate` 命中，需要配置凭据并重载插件后验证**；浏览器中的最终视觉仍需安装并重载插件后确认。`maxOutputChars` 是提示性软限制，不是硬截断保证。
 
 许可证：MITNC-2.0 r2.2，见 `LICENSE` 与 `NOTICE`；该许可不向 Anthropic 授予权利，亦不允许 Claude 接触受约束材料。

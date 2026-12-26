@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_REF = 'MINIMAX_M_PLAN_API_KEY'
     const CRED_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
     const LEGAL_KEY_RE = /^[\x21-\x7E]+$/
-    const QUICK_MODELS = ['MiniMax-M4', 'MiniMax-M2.5', 'MiniMax-M2.1']
+    const QUICK_MODELS = ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4-Highspeed']
 
     const zh = {
       title: '外部顾问配置',
@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
       defaultModelHint: '主模型未指定模型时使用；支持随时切换为允许清单里的任意模型。',
       allowedModelsLabel: '允许的模型清单',
       allowedModelsHint: '新增或移除顾问可用的模型 ID；MiniMax 发布新模型时直接添加即可，无需改代码。',
-      addModelPlaceholder: '输入模型 ID，例如 MiniMax-M5',
+      addModelPlaceholder: '输入模型 ID，例如 MiniMax-M3.1-Flash',
       addModelBtn: '添加模型',
       quickAddLabel: '快速填入：',
       setDefault: '设为默认',
@@ -62,7 +62,9 @@ window.__ModuleLoader__.load({
       savedOk: '已保存并即时生效。',
       keyClearedOk: '已清除本机保存的密钥。',
       saveFailed: '保存失败：{reason}',
+      configLoading: '正在加载插件配置…',
       configUnavailable: '插件配置服务暂不可用（你仍可在上方单独保存或清除 API 密钥）。',
+      configUnavailableDetail: '插件配置服务暂不可用：{reason}（你仍可在上方单独保存或清除 API 密钥）。',
       configReadOnly: '当前部署的配置文件为只读，无法通过页面保存配置项。',
     }
 
@@ -87,7 +89,7 @@ window.__ModuleLoader__.load({
       defaultModelHint: 'Used when the lead model does not pick a specific model. Any allowed model can be selected.',
       allowedModelsLabel: 'Allowed models',
       allowedModelsHint: 'Add or remove model IDs available to the advisor. New models can be added directly without code changes.',
-      addModelPlaceholder: 'Enter model ID, e.g. MiniMax-M5',
+      addModelPlaceholder: 'Enter model ID, e.g. MiniMax-M3.1-Flash',
       addModelBtn: 'Add model',
       quickAddLabel: 'Quick add:',
       setDefault: 'Set default',
@@ -112,7 +114,9 @@ window.__ModuleLoader__.load({
       savedOk: 'Saved and applied.',
       keyClearedOk: 'Saved credential cleared.',
       saveFailed: 'Save failed: {reason}',
+      configLoading: 'Loading plugin configuration…',
       configUnavailable: 'Plugin config service is currently unavailable (you can still save or clear the API key above).',
+      configUnavailableDetail: 'Plugin config service is currently unavailable: {reason} (you can still save or clear the API key above).',
       configReadOnly: 'Configuration is read-only in this deployment.',
     }
 
@@ -165,6 +169,7 @@ window.__ModuleLoader__.load({
       const { t, scope, ctx } = props
       const baseId = useId()
       const [snapshot, setSnapshot] = useState(() => scope.getSnapshot())
+      const [describeState, setDescribeState] = useState(() => ctx.configForms.describe().getSnapshot())
       const [draft, setDraft] = useState(() => readDraftFromValue(scope.getSnapshot().value))
       const [configDirty, setConfigDirty] = useState(false)
       const [newModel, setNewModel] = useState('')
@@ -194,13 +199,20 @@ window.__ModuleLoader__.load({
       }, [ctx])
 
       useEffect(() => {
-        const unsub = scope.subscribe(() => {
+        const unsubScope = scope.subscribe(() => {
           const next = scope.getSnapshot()
           setSnapshot(next)
           if (!configDirty) setDraft(readDraftFromValue(next.value))
         })
-        return unsub
-      }, [scope, configDirty])
+        const mirror = ctx.configForms.describe()
+        const unsubMirror = mirror.subscribe(() => {
+          setDescribeState(mirror.getSnapshot())
+        })
+        return () => {
+          unsubScope()
+          unsubMirror()
+        }
+      }, [scope, ctx, configDirty])
 
       useEffect(() => {
         void refreshCredential(activeRef)
@@ -380,7 +392,15 @@ window.__ModuleLoader__.load({
           h('p', { className: 'oma-hint' }, t('keyHint', { ref: activeRef })),
         ),
 
-        !configAvailable ? h('p', { className: 'oma-notice' }, t('configUnavailable')) : null,
+        !configAvailable
+          ? h('p', { className: 'oma-notice' },
+              describeState && describeState.error
+                ? t('configUnavailableDetail', { reason: describeState.error })
+                : snapshot.status === 'loading'
+                  ? t('configLoading')
+                  : t('configUnavailable'),
+            )
+          : null,
         configAvailable && !configWritable ? h('p', { className: 'oma-notice' }, t('configReadOnly')) : null,
 
         // Section 2: Models & Allowed List
@@ -445,18 +465,22 @@ window.__ModuleLoader__.load({
               onClick: () => addModel(),
             }, t('addModelBtn')),
           ),
-          h('div', { className: 'oma-quick-row' },
-            h('span', { className: 'oma-hint' }, t('quickAddLabel')),
-            QUICK_MODELS.filter((id) => !draft.allowedModels.includes(id)).map((id) =>
-              h('button', {
-                key: id,
-                type: 'button',
-                className: 'oma-chip',
-                disabled: !configWritable || saving,
-                onClick: () => addModel(id),
-              }, `+ ${id}`),
-            ),
-          ),
+          (() => {
+            const quickCandidates = QUICK_MODELS.filter((id) => !draft.allowedModels.includes(id))
+            if (quickCandidates.length === 0) return null
+            return h('div', { className: 'oma-quick-row' },
+              h('span', { className: 'oma-hint' }, t('quickAddLabel')),
+              quickCandidates.map((id) =>
+                h('button', {
+                  key: id,
+                  type: 'button',
+                  className: 'oma-chip',
+                  disabled: !configWritable || saving,
+                  onClick: () => addModel(id),
+                }, `+ ${id}`),
+              ),
+            )
+          })(),
           h('p', { className: 'oma-hint' }, t('allowedModelsHint')),
         ),
 

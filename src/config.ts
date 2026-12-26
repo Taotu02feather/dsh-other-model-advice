@@ -51,12 +51,20 @@ export interface VolatileRef<T> {
   [VOLATILE_WRITE](value: T): void
 }
 
+function freezeSnapshot<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return Object.freeze(value.map((item) => freezeSnapshot(item))) as unknown as T
+  return Object.freeze(
+    Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, freezeSnapshot(v)])),
+  ) as unknown as T
+}
+
 export function createVolatileRef<T>(initial: T): VolatileRef<T> {
-  let current = structuredClone(initial)
+  let current = freezeSnapshot(structuredClone(initial))
   return Object.freeze({
     get: () => current,
     [VOLATILE_WRITE]: (next: T) => {
-      current = structuredClone(next)
+      current = freezeSnapshot(structuredClone(next))
     },
   })
 }
@@ -89,95 +97,185 @@ export const VOLATILE_CONFIG_KEYS = [
   'injectQuota',
 ] as const
 
-const SCHEMASTERY_CONFIG_JSON = {
-  uid: 32,
-  refs: {
-    '2': { type: 'const', meta: { required: true }, value: 'cn' },
-    '4': { type: 'const', meta: { required: true }, value: 'global' },
-    '6': { type: 'union', meta: { default: 'cn', volatile: true }, list: [2, 4] },
-    '9': { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } },
-    '10': { type: 'string', meta: {} },
-    '13': { type: 'array', meta: { default: ['MiniMax-M4'], volatile: true }, inner: 10 },
-    '16': { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
-    '19': { type: 'string', meta: { default: '', volatile: true } },
-    '22': { type: 'string', meta: { default: '', volatile: true } },
-    '25': { type: 'boolean', meta: { default: true, volatile: true } },
-    '28': { type: 'boolean', meta: { default: true, volatile: true } },
-    '31': { type: 'boolean', meta: { default: true, volatile: true } },
-    '32': {
-      type: 'object',
-      meta: { default: {} },
-      dict: {
-        region: 6,
-        defaultModel: 9,
-        allowedModels: 13,
-        credentialRef: 16,
-        baseUrl: 19,
-        quotaUrl: 22,
-        explicitCacheControl: 25,
-        injectCharter: 28,
-        injectQuota: 31,
-      },
-    },
+const SCHEMASTERY_SYMBOL = Symbol.for('schemastery')
+
+interface SchemaMeta {
+  default?: unknown
+  required?: boolean
+  volatile?: boolean
+  role?: string
+}
+
+interface SerializedSchemaNode {
+  type: string
+  meta: SchemaMeta
+  value?: unknown
+  inner?: number
+  list?: number[]
+  dict?: Record<string, number>
+}
+
+export interface SerializedSchemaEnvelope {
+  uid: number
+  refs: Record<string, SerializedSchemaNode>
+}
+
+export interface ConfigSchemaNode {
+  readonly [SCHEMASTERY_SYMBOL]: true
+  readonly uid: number
+  readonly type: 'const' | 'string' | 'boolean' | 'array' | 'union' | 'object'
+  readonly meta: SchemaMeta
+  readonly value?: unknown
+  readonly inner?: ConfigSchemaNode
+  readonly list?: readonly ConfigSchemaNode[]
+  readonly dict?: Record<string, ConfigSchemaNode>
+  toJSON(): SerializedSchemaEnvelope
+}
+
+function serializeSchemaNode(root: ConfigSchemaNode): SerializedSchemaEnvelope {
+  const refs: Record<string, SerializedSchemaNode> = {}
+  const visit = (node: ConfigSchemaNode): number => {
+    const key = String(node.uid)
+    if (refs[key] !== undefined) return node.uid
+    const entry: SerializedSchemaNode = {
+      type: node.type,
+      meta: structuredClone(node.meta),
+    }
+    refs[key] = entry
+    if (node.value !== undefined) entry.value = structuredClone(node.value)
+    if (node.inner !== undefined) entry.inner = visit(node.inner)
+    if (node.list !== undefined) entry.list = node.list.map(visit)
+    if (node.dict !== undefined) {
+      const dict: Record<string, number> = {}
+      for (const [field, child] of Object.entries(node.dict)) dict[field] = visit(child)
+      entry.dict = dict
+    }
+    return node.uid
+  }
+  const uid = visit(root)
+  return { uid, refs }
+}
+
+function createSchemaNode(
+  uid: number,
+  spec: {
+    type: ConfigSchemaNode['type']
+    meta: SchemaMeta
+    value?: unknown
+    inner?: ConfigSchemaNode
+    list?: readonly ConfigSchemaNode[]
+    dict?: Record<string, ConfigSchemaNode>
   },
-} as const
+): ConfigSchemaNode {
+  const node: Record<string, unknown> = {
+    type: spec.type,
+    meta: spec.meta,
+  }
+  if (spec.value !== undefined) node.value = spec.value
+  if (spec.inner !== undefined) node.inner = spec.inner
+  if (spec.list !== undefined) node.list = spec.list
+  if (spec.dict !== undefined) node.dict = spec.dict
+  Object.defineProperties(node, {
+    [SCHEMASTERY_SYMBOL]: { value: true },
+    uid: { value: uid },
+    toJSON: {
+      value: () => serializeSchemaNode(node as unknown as ConfigSchemaNode),
+    },
+  })
+  return node as unknown as ConfigSchemaNode
+}
+
+const configDict: Record<(typeof VOLATILE_CONFIG_KEYS)[number], ConfigSchemaNode> = {
+  region: createSchemaNode(6, {
+    type: 'union',
+    meta: { default: 'cn', volatile: true },
+    list: [
+      createSchemaNode(2, { type: 'const', meta: { required: true }, value: 'cn' }),
+      createSchemaNode(4, { type: 'const', meta: { required: true }, value: 'global' }),
+    ],
+  }),
+  defaultModel: createSchemaNode(9, { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } }),
+  allowedModels: createSchemaNode(13, {
+    type: 'array',
+    meta: { default: ['MiniMax-M4'], volatile: true },
+    inner: createSchemaNode(10, { type: 'string', meta: {} }),
+  }),
+  credentialRef: createSchemaNode(16, { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } }),
+  baseUrl: createSchemaNode(19, { type: 'string', meta: { default: '', volatile: true } }),
+  quotaUrl: createSchemaNode(22, { type: 'string', meta: { default: '', volatile: true } }),
+  explicitCacheControl: createSchemaNode(25, { type: 'boolean', meta: { default: true, volatile: true } }),
+  injectCharter: createSchemaNode(28, { type: 'boolean', meta: { default: true, volatile: true } }),
+  injectQuota: createSchemaNode(31, { type: 'boolean', meta: { default: true, volatile: true } }),
+}
+
+export interface AdvisorConfigSchema extends ConfigSchemaNode {
+  readonly type: 'object'
+  readonly dict: Record<(typeof VOLATILE_CONFIG_KEYS)[number], ConfigSchemaNode>
+  simplify(value: unknown): unknown
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: 'schemastery'
+    validate(raw: unknown):
+      | { value: Record<string, unknown> & Record<(typeof VOLATILE_CONFIG_KEYS)[number], VolatileRef<unknown>> }
+      | { issues: Array<{ message: string }> }
+  }
+}
 
 /**
  * Schemastery- and Standard-Schema-compatible live Config descriptor consumed
- * by DSH's Cordis Loader, dsh-settings, and the plugin's browser config UI.
+ * by DSH's Cordis Loader, dsh-settings, dsh-client-modules, and the plugin's
+ * browser config UI. Every child node carries its own Schemastery marker and
+ * toJSON() serializer so volatileForm()/plainSchema() can rehydrate any subtree.
  * Never carries secrets: credentialRef stores only the reference name.
  */
-export const Config = {
-  type: 'object' as const,
-  meta: { default: {} },
-  dict: {
-    region: { type: 'union' as const, meta: { default: 'cn', volatile: true }, list: [{ type: 'const' as const, meta: { required: true }, value: 'cn' }, { type: 'const' as const, meta: { required: true }, value: 'global' }] },
-    defaultModel: { type: 'string' as const, meta: { default: 'MiniMax-M4', volatile: true } },
-    allowedModels: { type: 'array' as const, meta: { default: ['MiniMax-M4'], volatile: true }, inner: { type: 'string' as const, meta: {} } },
-    credentialRef: { type: 'string' as const, meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
-    baseUrl: { type: 'string' as const, meta: { default: '', volatile: true } },
-    quotaUrl: { type: 'string' as const, meta: { default: '', volatile: true } },
-    explicitCacheControl: { type: 'boolean' as const, meta: { default: true, volatile: true } },
-    injectCharter: { type: 'boolean' as const, meta: { default: true, volatile: true } },
-    injectQuota: { type: 'boolean' as const, meta: { default: true, volatile: true } },
-  },
-  toJSON() {
-    return structuredClone(SCHEMASTERY_CONFIG_JSON)
-  },
-  '~standard': {
-    version: 1 as const,
-    vendor: 'dsh-other-model-advice',
-    validate(raw: unknown) {
-      const plain = unwrapVolatileConfig(raw)
-      try {
-        const resolved = resolveConfig(plain)
-        const base = plain && typeof plain === 'object' && !Array.isArray(plain)
-          ? structuredClone(plain as Record<string, unknown>)
-          : {}
-        const rawBaseUrl = typeof base.baseUrl === 'string' ? base.baseUrl.trim() : ''
-        const rawQuotaUrl = typeof base.quotaUrl === 'string' ? base.quotaUrl.trim() : ''
-        return {
-          value: {
-            ...base,
-            region: createVolatileRef(resolved.region),
-            defaultModel: createVolatileRef(resolved.defaultModel),
-            allowedModels: createVolatileRef(resolved.allowedModels),
-            credentialRef: createVolatileRef(resolved.credentialRef),
-            baseUrl: createVolatileRef(rawBaseUrl),
-            quotaUrl: createVolatileRef(rawQuotaUrl),
-            explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
-            injectCharter: createVolatileRef(resolved.injectCharter),
-            injectQuota: createVolatileRef(resolved.injectQuota),
-          },
-        }
-      } catch (error) {
-        return {
-          issues: [{ message: error instanceof Error ? error.message : String(error) }],
-        }
-      }
+export const Config: AdvisorConfigSchema = (() => {
+  const root = createSchemaNode(32, {
+    type: 'object',
+    meta: { default: {} },
+    dict: configDict,
+  })
+  Object.defineProperties(root, {
+    simplify: {
+      value: (value: unknown) => unwrapVolatileConfig(value),
     },
-  },
-}
+    '~standard': {
+      value: {
+        version: 1 as const,
+        vendor: 'schemastery' as const,
+        validate(raw: unknown) {
+          const plain = unwrapVolatileConfig(raw)
+          try {
+            const resolved = resolveConfig(plain)
+            const base = plain && typeof plain === 'object' && !Array.isArray(plain)
+              ? structuredClone(plain as Record<string, unknown>)
+              : {}
+            const rawBaseUrl = typeof base.baseUrl === 'string' ? base.baseUrl.trim() : ''
+            const rawQuotaUrl = typeof base.quotaUrl === 'string' ? base.quotaUrl.trim() : ''
+            return {
+              value: {
+                ...base,
+                region: createVolatileRef(resolved.region),
+                defaultModel: createVolatileRef(resolved.defaultModel),
+                allowedModels: createVolatileRef(resolved.allowedModels),
+                credentialRef: createVolatileRef(resolved.credentialRef),
+                baseUrl: createVolatileRef(rawBaseUrl),
+                quotaUrl: createVolatileRef(rawQuotaUrl),
+                explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
+                injectCharter: createVolatileRef(resolved.injectCharter),
+                injectQuota: createVolatileRef(resolved.injectQuota),
+              },
+            }
+          } catch (error) {
+            return {
+              issues: [{ message: error instanceof Error ? error.message : String(error) }],
+            }
+          }
+        },
+      },
+    },
+  })
+  return root as AdvisorConfigSchema
+})()
 
 export class ConfigError extends Error {
   constructor(message: string) {

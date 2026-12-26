@@ -7,12 +7,19 @@ export const CN_QUOTA_URL = 'https://api.minimax.cn/backend/account/token_plan/r
 export const GLOBAL_QUOTA_URL = 'https://api.minimax.io/backend/account/token_plan/remains_percent';
 const CREDENTIAL_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write');
+function freezeSnapshot(value) {
+    if (value === null || typeof value !== 'object')
+        return value;
+    if (Array.isArray(value))
+        return Object.freeze(value.map((item) => freezeSnapshot(item)));
+    return Object.freeze(Object.fromEntries(Object.entries(value).map(([k, v]) => [k, freezeSnapshot(v)])));
+}
 export function createVolatileRef(initial) {
-    let current = structuredClone(initial);
+    let current = freezeSnapshot(structuredClone(initial));
     return Object.freeze({
         get: () => current,
         [VOLATILE_WRITE]: (next) => {
-            current = structuredClone(next);
+            current = freezeSnapshot(structuredClone(next));
         },
     });
 }
@@ -41,95 +48,135 @@ export const VOLATILE_CONFIG_KEYS = [
     'injectCharter',
     'injectQuota',
 ];
-const SCHEMASTERY_CONFIG_JSON = {
-    uid: 32,
-    refs: {
-        '2': { type: 'const', meta: { required: true }, value: 'cn' },
-        '4': { type: 'const', meta: { required: true }, value: 'global' },
-        '6': { type: 'union', meta: { default: 'cn', volatile: true }, list: [2, 4] },
-        '9': { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } },
-        '10': { type: 'string', meta: {} },
-        '13': { type: 'array', meta: { default: ['MiniMax-M4'], volatile: true }, inner: 10 },
-        '16': { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
-        '19': { type: 'string', meta: { default: '', volatile: true } },
-        '22': { type: 'string', meta: { default: '', volatile: true } },
-        '25': { type: 'boolean', meta: { default: true, volatile: true } },
-        '28': { type: 'boolean', meta: { default: true, volatile: true } },
-        '31': { type: 'boolean', meta: { default: true, volatile: true } },
-        '32': {
-            type: 'object',
-            meta: { default: {} },
-            dict: {
-                region: 6,
-                defaultModel: 9,
-                allowedModels: 13,
-                credentialRef: 16,
-                baseUrl: 19,
-                quotaUrl: 22,
-                explicitCacheControl: 25,
-                injectCharter: 28,
-                injectQuota: 31,
-            },
+const SCHEMASTERY_SYMBOL = Symbol.for('schemastery');
+function serializeSchemaNode(root) {
+    const refs = {};
+    const visit = (node) => {
+        const key = String(node.uid);
+        if (refs[key] !== undefined)
+            return node.uid;
+        const entry = {
+            type: node.type,
+            meta: structuredClone(node.meta),
+        };
+        refs[key] = entry;
+        if (node.value !== undefined)
+            entry.value = structuredClone(node.value);
+        if (node.inner !== undefined)
+            entry.inner = visit(node.inner);
+        if (node.list !== undefined)
+            entry.list = node.list.map(visit);
+        if (node.dict !== undefined) {
+            const dict = {};
+            for (const [field, child] of Object.entries(node.dict))
+                dict[field] = visit(child);
+            entry.dict = dict;
+        }
+        return node.uid;
+    };
+    const uid = visit(root);
+    return { uid, refs };
+}
+function createSchemaNode(uid, spec) {
+    const node = {
+        type: spec.type,
+        meta: spec.meta,
+    };
+    if (spec.value !== undefined)
+        node.value = spec.value;
+    if (spec.inner !== undefined)
+        node.inner = spec.inner;
+    if (spec.list !== undefined)
+        node.list = spec.list;
+    if (spec.dict !== undefined)
+        node.dict = spec.dict;
+    Object.defineProperties(node, {
+        [SCHEMASTERY_SYMBOL]: { value: true },
+        uid: { value: uid },
+        toJSON: {
+            value: () => serializeSchemaNode(node),
         },
-    },
+    });
+    return node;
+}
+const configDict = {
+    region: createSchemaNode(6, {
+        type: 'union',
+        meta: { default: 'cn', volatile: true },
+        list: [
+            createSchemaNode(2, { type: 'const', meta: { required: true }, value: 'cn' }),
+            createSchemaNode(4, { type: 'const', meta: { required: true }, value: 'global' }),
+        ],
+    }),
+    defaultModel: createSchemaNode(9, { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } }),
+    allowedModels: createSchemaNode(13, {
+        type: 'array',
+        meta: { default: ['MiniMax-M4'], volatile: true },
+        inner: createSchemaNode(10, { type: 'string', meta: {} }),
+    }),
+    credentialRef: createSchemaNode(16, { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } }),
+    baseUrl: createSchemaNode(19, { type: 'string', meta: { default: '', volatile: true } }),
+    quotaUrl: createSchemaNode(22, { type: 'string', meta: { default: '', volatile: true } }),
+    explicitCacheControl: createSchemaNode(25, { type: 'boolean', meta: { default: true, volatile: true } }),
+    injectCharter: createSchemaNode(28, { type: 'boolean', meta: { default: true, volatile: true } }),
+    injectQuota: createSchemaNode(31, { type: 'boolean', meta: { default: true, volatile: true } }),
 };
 /**
  * Schemastery- and Standard-Schema-compatible live Config descriptor consumed
- * by DSH's Cordis Loader, dsh-settings, and the plugin's browser config UI.
+ * by DSH's Cordis Loader, dsh-settings, dsh-client-modules, and the plugin's
+ * browser config UI. Every child node carries its own Schemastery marker and
+ * toJSON() serializer so volatileForm()/plainSchema() can rehydrate any subtree.
  * Never carries secrets: credentialRef stores only the reference name.
  */
-export const Config = {
-    type: 'object',
-    meta: { default: {} },
-    dict: {
-        region: { type: 'union', meta: { default: 'cn', volatile: true }, list: [{ type: 'const', meta: { required: true }, value: 'cn' }, { type: 'const', meta: { required: true }, value: 'global' }] },
-        defaultModel: { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } },
-        allowedModels: { type: 'array', meta: { default: ['MiniMax-M4'], volatile: true }, inner: { type: 'string', meta: {} } },
-        credentialRef: { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
-        baseUrl: { type: 'string', meta: { default: '', volatile: true } },
-        quotaUrl: { type: 'string', meta: { default: '', volatile: true } },
-        explicitCacheControl: { type: 'boolean', meta: { default: true, volatile: true } },
-        injectCharter: { type: 'boolean', meta: { default: true, volatile: true } },
-        injectQuota: { type: 'boolean', meta: { default: true, volatile: true } },
-    },
-    toJSON() {
-        return structuredClone(SCHEMASTERY_CONFIG_JSON);
-    },
-    '~standard': {
-        version: 1,
-        vendor: 'dsh-other-model-advice',
-        validate(raw) {
-            const plain = unwrapVolatileConfig(raw);
-            try {
-                const resolved = resolveConfig(plain);
-                const base = plain && typeof plain === 'object' && !Array.isArray(plain)
-                    ? structuredClone(plain)
-                    : {};
-                const rawBaseUrl = typeof base.baseUrl === 'string' ? base.baseUrl.trim() : '';
-                const rawQuotaUrl = typeof base.quotaUrl === 'string' ? base.quotaUrl.trim() : '';
-                return {
-                    value: {
-                        ...base,
-                        region: createVolatileRef(resolved.region),
-                        defaultModel: createVolatileRef(resolved.defaultModel),
-                        allowedModels: createVolatileRef(resolved.allowedModels),
-                        credentialRef: createVolatileRef(resolved.credentialRef),
-                        baseUrl: createVolatileRef(rawBaseUrl),
-                        quotaUrl: createVolatileRef(rawQuotaUrl),
-                        explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
-                        injectCharter: createVolatileRef(resolved.injectCharter),
-                        injectQuota: createVolatileRef(resolved.injectQuota),
-                    },
-                };
-            }
-            catch (error) {
-                return {
-                    issues: [{ message: error instanceof Error ? error.message : String(error) }],
-                };
-            }
+export const Config = (() => {
+    const root = createSchemaNode(32, {
+        type: 'object',
+        meta: { default: {} },
+        dict: configDict,
+    });
+    Object.defineProperties(root, {
+        simplify: {
+            value: (value) => unwrapVolatileConfig(value),
         },
-    },
-};
+        '~standard': {
+            value: {
+                version: 1,
+                vendor: 'schemastery',
+                validate(raw) {
+                    const plain = unwrapVolatileConfig(raw);
+                    try {
+                        const resolved = resolveConfig(plain);
+                        const base = plain && typeof plain === 'object' && !Array.isArray(plain)
+                            ? structuredClone(plain)
+                            : {};
+                        const rawBaseUrl = typeof base.baseUrl === 'string' ? base.baseUrl.trim() : '';
+                        const rawQuotaUrl = typeof base.quotaUrl === 'string' ? base.quotaUrl.trim() : '';
+                        return {
+                            value: {
+                                ...base,
+                                region: createVolatileRef(resolved.region),
+                                defaultModel: createVolatileRef(resolved.defaultModel),
+                                allowedModels: createVolatileRef(resolved.allowedModels),
+                                credentialRef: createVolatileRef(resolved.credentialRef),
+                                baseUrl: createVolatileRef(rawBaseUrl),
+                                quotaUrl: createVolatileRef(rawQuotaUrl),
+                                explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
+                                injectCharter: createVolatileRef(resolved.injectCharter),
+                                injectQuota: createVolatileRef(resolved.injectQuota),
+                            },
+                        };
+                    }
+                    catch (error) {
+                        return {
+                            issues: [{ message: error instanceof Error ? error.message : String(error) }],
+                        };
+                    }
+                },
+            },
+        },
+    });
+    return root;
+})();
 export class ConfigError extends Error {
     constructor(message) {
         super(`dsh-other-model-advice configuration: ${message}`);

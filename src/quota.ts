@@ -192,7 +192,7 @@ export class QuotaService {
   updateConfig(config: QuotaConfig, adapter: Pick<ProviderAdapter, 'quotaSnapshot'>): void {
     this.config = config
     this.adapter = adapter
-    if (!this.disposed && this.timer !== null) void this.refresh()
+    if (!this.disposed && this.timer !== null) void this.refresh().catch(() => undefined)
   }
 
   getCurrent(): QuotaSnapshot {
@@ -206,10 +206,10 @@ export class QuotaService {
   start(): void {
     if (this.disposed || this.timer !== null) return
     this.timer = setInterval(() => {
-      void this.refresh()
+      void this.refresh().catch(() => undefined)
     }, this.config.refreshMs)
     this.timer.unref?.()
-    void this.refresh()
+    void this.refresh().catch(() => undefined)
   }
 
   stop(): void {

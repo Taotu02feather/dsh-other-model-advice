@@ -175,7 +175,7 @@ export class QuotaService {
         this.config = config;
         this.adapter = adapter;
         if (!this.disposed && this.timer !== null)
-            void this.refresh();
+            void this.refresh().catch(() => undefined);
     }
     getCurrent() {
         return structuredClone(this.snapshot);
@@ -187,10 +187,10 @@ export class QuotaService {
         if (this.disposed || this.timer !== null)
             return;
         this.timer = setInterval(() => {
-            void this.refresh();
+            void this.refresh().catch(() => undefined);
         }, this.config.refreshMs);
         this.timer.unref?.();
-        void this.refresh();
+        void this.refresh().catch(() => undefined);
     }
     stop() {
         this.disposed = true;

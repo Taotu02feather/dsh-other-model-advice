@@ -1,4 +1,80 @@
-import { EFFORTS, MODES, isRecord } from './model.js';
+import { timeoutForEffort, maxTimeoutForEffort } from './config.js';
+import { EFFORTS, MODES, isRecord, safeErrorText } from './model.js';
+function isJobsRegistry(value) {
+    return typeof value === 'object' && value !== null
+        && typeof value.start === 'function';
+}
+function syncAskInput(raw, runtime) {
+    const context = optionalString(raw, 'context');
+    const model = optionalString(raw, 'model') ?? runtime.getDefaultModel();
+    if (!runtime.config.allowedModels.includes(model)) {
+        throw new Error(`Model ${JSON.stringify(model)} is not in allowedModels`);
+    }
+    const size = raw.maxOutputChars ?? runtime.config.maxOutputChars;
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 100) {
+        throw new Error('maxOutputChars must be an integer >= 100');
+    }
+    const list = stringList(raw.context_excerpts, 'context_excerpts');
+    const refs = stringList(raw.context_refs, 'context_refs');
+    const mode = optionalMode(raw);
+    const requestedEffort = optionalEffort(raw);
+    const effort = requestedEffort ?? runtime.config.defaultEffort;
+    const input = {
+        question: requiredString(raw, 'question'),
+        mode,
+        effort: requestedEffort,
+        maxOutputChars: size,
+        ...(model === undefined ? {} : { model }),
+        ...(context === undefined ? {} : { context }),
+        ...(list === undefined ? {} : { excerpts: list }),
+        ...(refs === undefined ? {} : { refs }),
+    };
+    return { input, model, mode, effort, timeoutMs: timeoutForEffort(runtime.config, effort) };
+}
+function startAdvisorJob(runtime, jobs, details, invocation, exec) {
+    const { input, model, mode, effort } = details;
+    const controller = new AbortController();
+    let cancelReason = '已取消';
+    const owner = typeof exec.agent?.id === 'string' && exec.agent.id !== '' ? exec.agent.id : invocation.sessionId;
+    const callId = typeof exec.callId === 'string' && exec.callId !== '' ? exec.callId : undefined;
+    const rootCallId = typeof exec.rootCallId === 'string' && exec.rootCallId !== '' ? exec.rootCallId : callId;
+    const job = jobs.start({
+        kind: 'advisor',
+        label: `顾问咨询：${model} · ${mode} · effort=${effort}`,
+        owner,
+        ...(callId !== undefined && rootCallId !== undefined ? { toolCall: { callId, rootCallId } } : {}),
+        outputLimitBytes: Math.max(131072, input.maxOutputChars * 24 + 16384),
+        run(handle) {
+            handle.updateProgress(`外部顾问后台处理中（${model}，effort=${effort}，不设请求超时；完成或取消时结束）`);
+            const done = (async () => {
+                try {
+                    const result = await runtime.ask(input, { ...invocation, signal: controller.signal, timeoutMs: null });
+                    const payload = JSON.stringify(result);
+                    if (controller.signal.aborted)
+                        return { status: 'killed', detail: cancelReason, result: payload };
+                    if (result.error)
+                        return { status: 'failed', detail: result.error.code, result: payload };
+                    return { status: 'completed', result: payload };
+                }
+                catch (error) {
+                    const payload = JSON.stringify({ error: { code: 'advisor-job-error', message: safeErrorText(error) } });
+                    if (controller.signal.aborted)
+                        return { status: 'killed', detail: cancelReason, result: payload };
+                    return { status: 'failed', detail: safeErrorText(error), result: payload };
+                }
+            })();
+            return {
+                done,
+                cancel(reason) {
+                    cancelReason = reason ?? cancelReason;
+                    if (!controller.signal.aborted)
+                        controller.abort(new Error(cancelReason));
+                },
+            };
+        },
+    });
+    return String(job);
+}
 function invocation(exec) {
     const id = exec.agent?.session?.id;
     if (typeof id !== 'string' || id === '') {
@@ -78,14 +154,15 @@ const OBJECT_OUTPUT = {
         }],
 };
 /** Tool descriptions are model-readable operating instructions, not UI labels. */
-export function createToolDefinitions(runtime) {
-    const timeout = runtime.config.requestTimeoutMs * 2 + 30000;
+export function createToolDefinitions(runtime, getJobs) {
+    const timeout = maxTimeoutForEffort(runtime.config) * 2 + 30000;
     const ask = {
         name: 'advisor_ask',
         description: [
             'Ask a separately configured external advisory model for a read-only second opinion when judgment, debugging, derivation, design or review would benefit. You stay responsible for execution and verification; do not delegate the task itself.',
             'You decide what context to share. Prefer a concise, self-contained question plus only the relevant excerpts you select. Use context_excerpts for selected snippets from the main conversation or code; optionally use context_refs for specific files/lines. Never include credentials, tokens, private keys or unrelated sensitive data.',
-            'For a related follow-up use context:"keep" (or omit it) to reuse the same provider+model+context prefix and cache. Start context:"new" for a different topic. Changing model/provider archives the old context and rebuilds cache. Mode, effort and output length apply to this request. Use mode:"补丁" to ask the read-only advisor for structured edit/diff suggestions (returned in suggestedEdits) that you review, apply with your own editing tools, and verify. The response includes usage/cache read/create fields and a callId you can pass to advisor_log.',
+            'When the DSH jobs service is available this tool defaults to background execution: it returns {kind:"background", jobId, ...} immediately instead of blocking. Background jobs have no provider request timeout: they run until completion or job_kill; DSH automatically wakes you with a completion notice when done. Continue useful work and do not poll. If the notice does not inline the full result, read it with job_output (use wait only when you genuinely need it), cancel with job_kill. The completed job result is the JSON AskResult including answer and callId. Set run_in_background:false only when you need the answer in this turn and accept the per-effort foreground timeout. If the jobs service is unavailable, omitted run_in_background falls back to foreground.',
+            'For a related follow-up use context:"keep" (or omit it) to reuse the same provider+model+context prefix and cache; background jobs serialize per main session, so a follow-up waits for the earlier turn without corrupting thread order. Start context:"new" for a different topic. Changing model/provider archives the old context and rebuilds cache. Mode, effort and output length apply to this request. If effort is omitted the plugin default is used (initially high); mode:"补丁" asks the read-only advisor for structured edit/diff suggestions (returned in suggestedEdits) that you review, apply with your own editing tools, and verify. The response includes usage/cache read/create fields and a callId you can pass to advisor_log.',
         ].join(' '),
         parameters: {
             type: 'object',
@@ -95,9 +172,10 @@ export function createToolDefinitions(runtime) {
                 question: { type: 'string', description: 'The precise question for the advisor. Include the goal, constraints and expected output; do not include secrets.' },
                 model: { type: 'string', description: 'Optional model id. Use advisor_models to choose a currently allowed model; omit to use the current default.' },
                 mode: { type: 'string', enum: [...MODES], description: '解读=explain, 方案=options and plan, 推导=derive, 评审=review, 补丁=read-only structured edit/diff suggestions for the lead model to review and apply. Default 解读.' },
-                effort: { type: 'string', enum: [...EFFORTS], description: 'Optional reasoning effort for this request: low, medium, high or max.' },
+                effort: { type: 'string', enum: [...EFFORTS], description: 'Optional reasoning effort for this request: low, medium, high or max. Omit to use the plugin default (initially high). Higher effort gets a larger foreground timeout; background jobs run without a request timeout.' },
                 context: { type: 'string', description: 'Omit or "keep" for the current thread; "new" starts a fresh thread with a short handoff; any other string selects or creates a named thread for this main session.' },
-                maxOutputChars: { type: 'integer', description: 'Soft visible answer length in characters (integer >= 100). Defaults to the plugin setting.' },
+                maxOutputChars: { type: 'integer', description: 'Soft visible answer length in characters (integer >= 100). Defaults to the plugin setting (initially 4000); larger values also raise the provider max_tokens budget.' },
+                run_in_background: { type: 'boolean', description: 'Optional. Omit to follow the plugin default (initially true when DSH jobs are available). true registers a non-blocking background job; false forces a foreground call.' },
                 context_excerpts: stringOrArraySchema('Optional lead-selected snippets (string or array of strings) from the main conversation or code. Shares maxRefChars with context_refs; never include secrets.'),
                 context_refs: stringOrArraySchema('Optional file references (string or array of strings) in path or path:start-end form, relative to session cwd. Shares maxRefChars with context_excerpts; sensitive files are rejected.'),
             },
@@ -106,24 +184,37 @@ export function createToolDefinitions(runtime) {
         timeoutMs: timeout,
         async execute(args, exec) {
             const raw = argsObject(args);
-            const context = optionalString(raw, 'context');
-            const model = optionalString(raw, 'model');
-            const size = raw.maxOutputChars ?? runtime.config.maxOutputChars;
-            if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 100) {
-                throw new Error('maxOutputChars must be an integer >= 100');
+            const runInBackgroundRaw = raw.run_in_background;
+            if (runInBackgroundRaw !== undefined && typeof runInBackgroundRaw !== 'boolean') {
+                throw new Error('run_in_background must be a boolean');
             }
-            const list = stringList(raw.context_excerpts, 'context_excerpts');
-            const refs = stringList(raw.context_refs, 'context_refs');
-            return await runtime.ask({
-                question: requiredString(raw, 'question'),
-                mode: optionalMode(raw),
-                effort: optionalEffort(raw),
-                maxOutputChars: size,
-                ...(model === undefined ? {} : { model }),
-                ...(context === undefined ? {} : { context }),
-                ...(list === undefined ? {} : { excerpts: list }),
-                ...(refs === undefined ? {} : { refs }),
-            }, invocation(exec));
+            const details = syncAskInput(raw, runtime);
+            const inv = invocation(exec);
+            const jobs = getJobs?.();
+            if (runInBackgroundRaw === true && jobs === undefined) {
+                throw new Error('Background advisor tasks require the DSH jobs service. Omit run_in_background or set it to false to run in the foreground.');
+            }
+            const background = runInBackgroundRaw === false
+                ? false
+                : runInBackgroundRaw === true
+                    ? true
+                    : runtime.config.backgroundByDefault && jobs !== undefined;
+            if (background) {
+                const jobId = startAdvisorJob(runtime, jobs, details, inv, exec);
+                return {
+                    kind: 'background',
+                    jobId,
+                    status: 'running',
+                    provider: runtime.config.providerId,
+                    model: details.model,
+                    mode: details.mode,
+                    effort: details.effort,
+                    timeoutMs: null,
+                    maxOutputChars: details.input.maxOutputChars,
+                    note: '顾问已在后台运行，不设客户端请求超时，会一直运行到完成或被取消，不会阻塞当前回合。完成后 DSH 会自动通知并唤醒主模型；若通知未内联完整结果，用 job_output 读取，用 job_kill 取消。完成结果中的 callId 可用于 advisor_log。',
+                };
+            }
+            return await runtime.ask(details.input, inv);
         },
     };
     const models = {
@@ -228,7 +319,11 @@ export function createToolDefinitions(runtime) {
     return [ask, models, defaultModel, quota, log, context];
 }
 export function registerAdvisorTools(host, runtime) {
-    const disposers = createToolDefinitions(runtime).map((definition) => host.tools.register(definition));
+    const getJobs = () => {
+        const candidate = host.get?.('jobs');
+        return isJobsRegistry(candidate) ? candidate : undefined;
+    };
+    const disposers = createToolDefinitions(runtime, getJobs).map((definition) => host.tools.register(definition));
     return () => {
         for (const dispose of disposers.reverse())
             dispose();

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { timeoutForEffort } from './config.js';
 import { buildMessages, chooseCompactionPlan, makeHandoff, needsCompaction, sortedTurns, summaryInstruction, turnsChars, withSummaryInFirstUser, } from './context.js';
 import { collectContext } from './references.js';
 import { makeCallId, sanitizeLedgerText } from './ledger.js';
@@ -276,6 +277,8 @@ export class AdvisorRuntime {
         if (input.effort !== undefined && input.effort !== null && !EFFORTS.includes(input.effort)) {
             throw new Error('effort must be one of low, medium, high, max');
         }
+        const effort = input.effort ?? config.defaultEffort;
+        const timeoutMs = invocation.timeoutMs === undefined ? timeoutForEffort(config, effort) : invocation.timeoutMs;
         if (!Number.isSafeInteger(input.maxOutputChars) || input.maxOutputChars < 100) {
             throw new Error('maxOutputChars must be an integer >= 100');
         }
@@ -331,7 +334,7 @@ export class AdvisorRuntime {
                     error: { code: 'no-credential', message: `Credential reference ${config.credentialRef} is not configured` },
                 });
             }
-            let callSignal = combineSignals(invocation.signal, config.requestTimeoutMs);
+            let callSignal = timeoutMs === null ? invocation.signal : combineSignals(invocation.signal, timeoutMs);
             const collected = await collectContext({
                 excerpts: input.excerpts,
                 refs: input.refs,
@@ -347,7 +350,7 @@ export class AdvisorRuntime {
                 const base = buildUserContent({
                     question: redactSecret(question, apiKey),
                     mode: input.mode,
-                    effort: input.effort ?? null,
+                    effort,
                     maxOutputChars: input.maxOutputChars,
                     excerpts: collected.excerpts,
                     referenceSnippets: collected.snippets,
@@ -589,7 +592,7 @@ export class AdvisorRuntime {
                 { role: 'user', content: userContent },
             ];
             const explicitCache = config.explicitCacheControl && adapter.capabilities.explicitCacheControl;
-            const requestSignal = combineSignals(invocation.signal, config.requestTimeoutMs);
+            const requestSignal = timeoutMs === null ? invocation.signal : combineSignals(invocation.signal, timeoutMs);
             callSignal = requestSignal;
             let result;
             try {
@@ -599,7 +602,7 @@ export class AdvisorRuntime {
                     system: context.systemText,
                     messages: outboundMessages,
                     maxOutputTokens: maxTokensForChars(input.maxOutputChars),
-                    ...(input.effort ? { effort: input.effort } : {}),
+                    effort,
                     explicitCacheControl: explicitCache,
                     signal: requestSignal,
                 });
@@ -646,13 +649,13 @@ export class AdvisorRuntime {
                 assistantContent: structuredClone(result.content),
                 usage: structuredClone(result.usage),
                 mode: input.mode,
-                effort: input.effort ?? null,
+                effort,
             };
             await this.deps.store.appendTurn(turn);
             const updatedContext = {
                 ...structuredClone(context),
                 pendingHandoff: null,
-                lastEffort: input.effort ?? null,
+                lastEffort: effort,
                 updatedAt: nowIso,
                 stats: addStats(context.stats, result.usage, 1),
             };
@@ -919,7 +922,7 @@ export class AdvisorRuntime {
             if (!apiKey) {
                 return { action: 'compact', changed: false, contextKey: context.contextKey, previousContextId: context.id, contextId: context.id, generation: context.generation, note: `未配置凭据引用 ${this.currentConfig.credentialRef}；未压缩。` };
             }
-            const signal = combineSignals(invocation.signal, this.currentConfig.requestTimeoutMs);
+            const signal = combineSignals(invocation.signal, timeoutForEffort(this.currentConfig, context.lastEffort ?? this.currentConfig.defaultEffort));
             try {
                 const result = await this.compactContext(context, turns, session, plan, apiKey, signal, nowIso, 'manual');
                 session = await this.persistPointer(session, result.context, nowIso);

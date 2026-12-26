@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join, normalize, resolve } from 'node:path'
-import type { ModelMeta, ModelMetaEntry } from './model.js'
+import { EFFORTS, type Effort, type ModelMeta, type ModelMetaEntry } from './model.js'
 
 export const REGIONS = ['cn', 'global'] as const
 export type Region = (typeof REGIONS)[number]
@@ -30,7 +30,15 @@ export interface AdvisorConfig {
   maxContextChars: number
   maxRefChars: number
   maxOutputChars: number
+  /** Timeout for low effort (and legacy single-timeout configs). */
   requestTimeoutMs: number
+  mediumTimeoutMs: number
+  highTimeoutMs: number
+  maxTimeoutMs: number
+  /** Effort used when advisor_ask omits it; configurable so users can trade depth for latency. */
+  defaultEffort: Effort
+  /** Start advisor_ask as a DSH background job when the jobs service is available. */
+  backgroundByDefault: boolean
   maxArchivedContexts: number
   compactionSummaryMaxChars: number
   nearResetHours: number
@@ -95,6 +103,13 @@ export const VOLATILE_CONFIG_KEYS = [
   'explicitCacheControl',
   'injectCharter',
   'injectQuota',
+  'defaultEffort',
+  'backgroundByDefault',
+  'maxOutputChars',
+  'requestTimeoutMs',
+  'mediumTimeoutMs',
+  'highTimeoutMs',
+  'maxTimeoutMs',
 ] as const
 
 const SCHEMASTERY_SYMBOL = Symbol.for('schemastery')
@@ -123,7 +138,7 @@ export interface SerializedSchemaEnvelope {
 export interface ConfigSchemaNode {
   readonly [SCHEMASTERY_SYMBOL]: true
   readonly uid: number
-  readonly type: 'const' | 'string' | 'boolean' | 'array' | 'union' | 'object'
+  readonly type: 'const' | 'string' | 'number' | 'boolean' | 'array' | 'union' | 'object'
   readonly meta: SchemaMeta
   readonly value?: unknown
   readonly inner?: ConfigSchemaNode
@@ -206,6 +221,22 @@ const configDict: Record<(typeof VOLATILE_CONFIG_KEYS)[number], ConfigSchemaNode
   explicitCacheControl: createSchemaNode(25, { type: 'boolean', meta: { default: true, volatile: true } }),
   injectCharter: createSchemaNode(28, { type: 'boolean', meta: { default: true, volatile: true } }),
   injectQuota: createSchemaNode(31, { type: 'boolean', meta: { default: true, volatile: true } }),
+  defaultEffort: createSchemaNode(35, {
+    type: 'union',
+    meta: { default: 'high', volatile: true },
+    list: [
+      createSchemaNode(36, { type: 'const', meta: { required: true }, value: 'low' }),
+      createSchemaNode(37, { type: 'const', meta: { required: true }, value: 'medium' }),
+      createSchemaNode(38, { type: 'const', meta: { required: true }, value: 'high' }),
+      createSchemaNode(39, { type: 'const', meta: { required: true }, value: 'max' }),
+    ],
+  }),
+  backgroundByDefault: createSchemaNode(41, { type: 'boolean', meta: { default: true, volatile: true } }),
+  maxOutputChars: createSchemaNode(43, { type: 'number', meta: { default: 4000, volatile: true } }),
+  requestTimeoutMs: createSchemaNode(45, { type: 'number', meta: { default: 30000, volatile: true } }),
+  mediumTimeoutMs: createSchemaNode(47, { type: 'number', meta: { default: 90000, volatile: true } }),
+  highTimeoutMs: createSchemaNode(49, { type: 'number', meta: { default: 180000, volatile: true } }),
+  maxTimeoutMs: createSchemaNode(51, { type: 'number', meta: { default: 300000, volatile: true } }),
 }
 
 export interface AdvisorConfigSchema extends ConfigSchemaNode {
@@ -263,6 +294,13 @@ export const Config: AdvisorConfigSchema = (() => {
                 explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
                 injectCharter: createVolatileRef(resolved.injectCharter),
                 injectQuota: createVolatileRef(resolved.injectQuota),
+                defaultEffort: createVolatileRef(resolved.defaultEffort),
+                backgroundByDefault: createVolatileRef(resolved.backgroundByDefault),
+                maxOutputChars: createVolatileRef(resolved.maxOutputChars),
+                requestTimeoutMs: createVolatileRef(resolved.requestTimeoutMs),
+                mediumTimeoutMs: createVolatileRef(resolved.mediumTimeoutMs),
+                highTimeoutMs: createVolatileRef(resolved.highTimeoutMs),
+                maxTimeoutMs: createVolatileRef(resolved.maxTimeoutMs),
               },
             }
           } catch (error) {
@@ -373,6 +411,11 @@ export function resolveConfig(raw: unknown, deps: ConfigDependencies = {}): Advi
   const regionRaw = textValue(input.region, 'cn', 'region')
   if (regionRaw !== 'cn' && regionRaw !== 'global') throw new ConfigError("region must be 'cn' or 'global'")
   const region: Region = regionRaw
+  const defaultEffortRaw = textValue(input.defaultEffort, 'high', 'defaultEffort')
+  if (!(EFFORTS as readonly string[]).includes(defaultEffortRaw)) {
+    throw new ConfigError(`defaultEffort must be one of ${EFFORTS.join(', ')}`)
+  }
+  const defaultEffort = defaultEffortRaw as Effort
 
   if (input.providerId !== undefined && input.providerId !== 'minimax') {
     throw new ConfigError("providerId 'minimax' is the only implemented adapter in this version; other providers need a new adapter")
@@ -438,12 +481,34 @@ export function resolveConfig(raw: unknown, deps: ConfigDependencies = {}): Advi
     maxTurns: integer(input, 'maxTurns', 40, 2),
     maxContextChars: integer(input, 'maxContextChars', 12000, 200),
     maxRefChars: integer(input, 'maxRefChars', 4000, 0),
-    maxOutputChars: integer(input, 'maxOutputChars', 1200, 100),
+    maxOutputChars: integer(input, 'maxOutputChars', 4000, 100),
     requestTimeoutMs: integer(input, 'requestTimeoutMs', 30000, 1000),
+    mediumTimeoutMs: integer(input, 'mediumTimeoutMs', 90000, 1000),
+    highTimeoutMs: integer(input, 'highTimeoutMs', 180000, 1000),
+    maxTimeoutMs: integer(input, 'maxTimeoutMs', 300000, 1000),
+    defaultEffort,
+    backgroundByDefault: booleans(input, 'backgroundByDefault', true),
     maxArchivedContexts: integer(input, 'maxArchivedContexts', 20, 0),
     compactionSummaryMaxChars: integer(input, 'compactionSummaryMaxChars', 800, 64),
     nearResetHours: integer(input, 'nearResetHours', 24, 1),
     explicitCacheControl: booleans(input, 'explicitCacheControl', true),
     dshHome,
   }
+}
+
+/** Per-effort request budget. `requestTimeoutMs` remains the low-effort/legacy value. */
+export function timeoutForEffort(
+  config: Pick<AdvisorConfig, 'requestTimeoutMs' | 'mediumTimeoutMs' | 'highTimeoutMs' | 'maxTimeoutMs'>,
+  effort: Effort,
+): number {
+  switch (effort) {
+    case 'low': return config.requestTimeoutMs
+    case 'medium': return config.mediumTimeoutMs
+    case 'high': return config.highTimeoutMs
+    case 'max': return config.maxTimeoutMs
+  }
+}
+
+export function maxTimeoutForEffort(config: Pick<AdvisorConfig, 'requestTimeoutMs' | 'mediumTimeoutMs' | 'highTimeoutMs' | 'maxTimeoutMs'>): number {
+  return Math.max(config.requestTimeoutMs, config.mediumTimeoutMs, config.highTimeoutMs, config.maxTimeoutMs)
 }

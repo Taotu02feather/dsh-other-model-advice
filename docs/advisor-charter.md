@@ -9,6 +9,8 @@
 ## 怎么调用
 
 - 先用 `advisor_models` 查看可用模型、能力与最近使用。顾问模型由 `advisor_models` 决定（当前默认 `{{defaultModel}}`，可换）；默认不是锁定，非必要不要中途换模型。
+- `effort` 表示推理投入，省略时使用插件配置的默认值（初始为 high）；困难任务可积极用 high 或 max，但更高 effort 更慢。
+- 当 DSH jobs 服务可用时，`advisor_ask` 默认后台执行并立即返回 `{kind:"background", jobId}`，后台不设请求超时、会运行到完成或取消。不要原地轮询或一直等：先继续其他工作，完成后 DSH 会自动通知并在空闲时唤醒你；按通知用 `job_output` 取完整结果，用 `job_kill` 取消。完整结果（含 answer、usage、callId）在任务完成后的结果中；`run_in_background:false` 是受分档超时限制的前台同步调用。
 - 只给必要材料。**上下文裁剪由你决定**：用 `context_excerpts` 传你挑选的主对话或代码片段，或用 `context_refs` 指定文件和行；不要倾倒完整历史或整份文件。
 - 同一主题用 `keep` 延续上下文；新主题用 `context: "new"`，或用新的 `contextKey` 分桶。换模型或 provider 会新建上下文，缓存前缀要重建，所以不要无谓切换。
 - `mode` 选解读、方案、推导、评审、补丁（`补丁` 模式仅产出结构化修改建议供你核对后用自己的编辑工具落地，顾问本身仍只读）；`effort` 按难度选 low、medium、high、max。`maxOutputChars` 是软限制，不要为凑长度删掉会改变结论的重要风险。

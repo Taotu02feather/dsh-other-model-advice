@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Other-model advice",
-    "description": "Ask a separately configured advisory model for a second opinion, with explicit context selection, persistent threads, usage limits, and cache-aware requests.",
+    "description": "Ask a separately configured advisory model for a read-only second opinion, with background jobs by default, explicit context selection, persistent threads, per-effort timeouts, output budgets, usage limits, and cache-aware requests.",
     "detail": "README.md"
   }
 }

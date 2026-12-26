@@ -15,6 +15,16 @@ window.__ModuleLoader__.load({
     const CRED_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
     const LEGAL_KEY_RE = /^[\x21-\x7E]+$/
     const QUICK_MODELS = ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4-Highspeed']
+    const EFFORTS = ['low', 'medium', 'high', 'max']
+    const RUNTIME_DEFAULTS = {
+      defaultEffort: 'high',
+      backgroundByDefault: true,
+      maxOutputChars: 4000,
+      requestTimeoutMs: 30000,
+      mediumTimeoutMs: 90000,
+      highTimeoutMs: 180000,
+      maxTimeoutMs: 300000,
+    }
     const QUOTA_ROUTE = '/api/dsh-other-model-advice/quota'
     const QUOTA_EXHAUSTED_RE = /exhaust|deplet|used.?up|耗尽|用尽|已用完/i
 
@@ -53,7 +63,19 @@ window.__ModuleLoader__.load({
       explicitCacheLabel: '启用显式前缀缓存标记（cache_control）',
       injectCharterLabel: '向主模型注入外部顾问使用章程',
       injectQuotaLabel: '向主模型注入订阅额度状态提示',
-      advancedSummary: '高级设置（凭据引用名与自定义端点）',
+      advancedSummary: '高级设置（思考力度、超时、输出预算、后台任务与端点）',
+      defaultEffortLabel: '默认思考力度（effort）',
+      defaultEffortHint: '调用未指定 effort 时使用。high 适合大多数困难任务，max 适合最复杂的问题，low 响应更快。',
+      backgroundByDefaultLabel: '默认使用后台任务（不阻塞前台）',
+      backgroundByDefaultHint: 'DSH jobs 服务可用时，advisor_ask 立即返回 jobId 并在后台一直运行到完成或取消（不设请求超时），完成后自动通知；关闭后默认前台同步等待。',
+      maxOutputCharsLabel: '默认输出预算（字符）',
+      maxOutputCharsHint: '软长度目标；越大越允许详细回答，并同步提高 max_tokens 上限。',
+      timeoutSectionLabel: '前台调用按 effort 分档超时（毫秒；后台任务不限时）',
+      timeoutLowLabel: 'low（兼容旧 requestTimeoutMs）',
+      timeoutMediumLabel: 'medium',
+      timeoutHighLabel: 'high',
+      timeoutMaxLabel: 'max',
+      runtimeInvalid: '请填写有效整数：输出预算至少 100；各项超时至少 1000 毫秒。',
       credRefLabel: '凭据引用名（环境变量风格，绝非原始密钥）',
       credRefInvalid: '凭据引用名必须匹配 ^[A-Za-z_][A-Za-z0-9_]*$，不能填原始密钥。',
       baseUrlLabel: '自定义 API Base URL（可选，留空按区域默认）',
@@ -143,7 +165,19 @@ window.__ModuleLoader__.load({
       explicitCacheLabel: 'Enable explicit prefix cache_control marker',
       injectCharterLabel: 'Inject advisor charter into system prompt',
       injectQuotaLabel: 'Inject subscription quota context into prompt',
-      advancedSummary: 'Advanced (credential reference & custom endpoints)',
+      advancedSummary: 'Advanced (effort, timeouts, output budget, background jobs & endpoints)',
+      defaultEffortLabel: 'Default reasoning effort',
+      defaultEffortHint: 'Used when a call omits effort. high suits most hard tasks; max suits the hardest; low responds faster.',
+      backgroundByDefaultLabel: 'Use background jobs by default (non-blocking)',
+      backgroundByDefaultHint: 'When the DSH jobs service is available, advisor_ask returns a jobId immediately and keeps running in the background until completion or cancellation with no request timeout, then notifies you. Disable to wait synchronously by default.',
+      maxOutputCharsLabel: 'Default output budget (characters)',
+      maxOutputCharsHint: 'Soft length target; larger values allow more detailed answers and raise the max_tokens ceiling.',
+      timeoutSectionLabel: 'Per-effort foreground timeouts (milliseconds; background jobs are unlimited)',
+      timeoutLowLabel: 'low (legacy requestTimeoutMs)',
+      timeoutMediumLabel: 'medium',
+      timeoutHighLabel: 'high',
+      timeoutMaxLabel: 'max',
+      runtimeInvalid: 'Enter valid integers: output budget at least 100; each timeout at least 1000 ms.',
       credRefLabel: 'Credential reference name (env-var style, never a raw key)',
       credRefInvalid: 'Credential reference must match ^[A-Za-z_][A-Za-z0-9_]*$ and never be a raw key.',
       baseUrlLabel: 'Custom API Base URL (optional; blank uses region default)',
@@ -200,6 +234,7 @@ window.__ModuleLoader__.load({
 
     function readDraftFromValue(value) {
       const src = value && typeof value === 'object' ? value : {}
+      const numText = (raw, fallback) => typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : String(fallback)
       const rawAllowed = Array.isArray(src.allowedModels)
         ? src.allowedModels.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
         : []
@@ -216,7 +251,21 @@ window.__ModuleLoader__.load({
         explicitCacheControl: typeof src.explicitCacheControl === 'boolean' ? src.explicitCacheControl : true,
         injectCharter: typeof src.injectCharter === 'boolean' ? src.injectCharter : true,
         injectQuota: typeof src.injectQuota === 'boolean' ? src.injectQuota : true,
+        defaultEffort: EFFORTS.includes(src.defaultEffort) ? src.defaultEffort : RUNTIME_DEFAULTS.defaultEffort,
+        backgroundByDefault: typeof src.backgroundByDefault === 'boolean' ? src.backgroundByDefault : RUNTIME_DEFAULTS.backgroundByDefault,
+        maxOutputChars: numText(src.maxOutputChars, RUNTIME_DEFAULTS.maxOutputChars),
+        timeoutLow: numText(src.requestTimeoutMs, RUNTIME_DEFAULTS.requestTimeoutMs),
+        timeoutMedium: numText(src.mediumTimeoutMs, RUNTIME_DEFAULTS.mediumTimeoutMs),
+        timeoutHigh: numText(src.highTimeoutMs, RUNTIME_DEFAULTS.highTimeoutMs),
+        timeoutMax: numText(src.maxTimeoutMs, RUNTIME_DEFAULTS.maxTimeoutMs),
       }
+    }
+
+    function parsePositiveIntegerText(text, minimum) {
+      const trimmed = String(text).trim()
+      if (!/^\d+$/.test(trimmed)) return null
+      const parsed = Number(trimmed)
+      return Number.isSafeInteger(parsed) && parsed >= minimum ? parsed : null
     }
 
     function validateKeyInput(raw) {
@@ -448,6 +497,13 @@ window.__ModuleLoader__.load({
         && a.explicitCacheControl === b.explicitCacheControl
         && a.injectCharter === b.injectCharter
         && a.injectQuota === b.injectQuota
+        && a.defaultEffort === b.defaultEffort
+        && a.backgroundByDefault === b.backgroundByDefault
+        && a.maxOutputChars === b.maxOutputChars
+        && a.timeoutLow === b.timeoutLow
+        && a.timeoutMedium === b.timeoutMedium
+        && a.timeoutHigh === b.timeoutHigh
+        && a.timeoutMax === b.timeoutMax
         && a.allowedModels.length === b.allowedModels.length
         && a.allowedModels.every((m, idx) => m === b.allowedModels[idx])
     }
@@ -574,9 +630,17 @@ window.__ModuleLoader__.load({
       const hasConfigChanges = configAvailable && !sameDraft(draft, hostDraft)
       const keyCheck = validateKeyInput(keyDraft)
       const credRefValid = CRED_REF_RE.test(draft.credentialRef.trim())
+      const runtimeNumbers = {
+        maxOutputChars: parsePositiveIntegerText(draft.maxOutputChars, 100),
+        requestTimeoutMs: parsePositiveIntegerText(draft.timeoutLow, 1000),
+        mediumTimeoutMs: parsePositiveIntegerText(draft.timeoutMedium, 1000),
+        highTimeoutMs: parsePositiveIntegerText(draft.timeoutHigh, 1000),
+        maxTimeoutMs: parsePositiveIntegerText(draft.timeoutMax, 1000),
+      }
+      const runtimeValid = Object.values(runtimeNumbers).every((value) => value !== null)
       const hasKeyChanges = !keyCheck.empty
       const hasChanges = hasConfigChanges || hasKeyChanges
-      const invalid = !credRefValid || !keyCheck.ok || draft.allowedModels.length === 0
+      const invalid = !credRefValid || !keyCheck.ok || draft.allowedModels.length === 0 || !runtimeValid
       const quotaNeedsRefresh = hasKeyChanges || (hasConfigChanges && (
         draft.region !== hostDraft.region
         || draft.credentialRef.trim() !== hostDraft.credentialRef.trim()
@@ -660,6 +724,13 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['explicitCacheControl'], value: draft.explicitCacheControl },
               { op: 'set', path: ['injectCharter'], value: draft.injectCharter },
               { op: 'set', path: ['injectQuota'], value: draft.injectQuota },
+              { op: 'set', path: ['defaultEffort'], value: draft.defaultEffort },
+              { op: 'set', path: ['backgroundByDefault'], value: draft.backgroundByDefault },
+              { op: 'set', path: ['maxOutputChars'], value: runtimeNumbers.maxOutputChars },
+              { op: 'set', path: ['requestTimeoutMs'], value: runtimeNumbers.requestTimeoutMs },
+              { op: 'set', path: ['mediumTimeoutMs'], value: runtimeNumbers.mediumTimeoutMs },
+              { op: 'set', path: ['highTimeoutMs'], value: runtimeNumbers.highTimeoutMs },
+              { op: 'set', path: ['maxTimeoutMs'], value: runtimeNumbers.maxTimeoutMs },
             ]
             const ok = await scope.mutate(ops, snapshot.revision)
             if (!ok) {
@@ -957,6 +1028,58 @@ window.__ModuleLoader__.load({
           h('details', { className: 'oma-advanced' },
             h('summary', { className: 'oma-advanced-summary' }, t('advancedSummary')),
             h('div', { className: 'oma-advanced-body' },
+              h('label', { className: 'oma-label', htmlFor: `${baseId}-default-effort` }, t('defaultEffortLabel')),
+              h('select', {
+                id: `${baseId}-default-effort`,
+                className: 'oma-select',
+                value: draft.defaultEffort,
+                disabled: !configWritable || saving,
+                onChange: (e) => patchDraft({ defaultEffort: EFFORTS.includes(e.target.value) ? e.target.value : RUNTIME_DEFAULTS.defaultEffort }),
+              }, EFFORTS.map((value) => h('option', { key: value, value }, value))),
+              h('p', { className: 'oma-hint' }, t('defaultEffortHint')),
+
+              h('label', { className: 'oma-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: draft.backgroundByDefault,
+                  disabled: !configWritable || saving,
+                  onChange: (e) => patchDraft({ backgroundByDefault: e.target.checked }),
+                }),
+                h('span', null, t('backgroundByDefaultLabel')),
+              ),
+              h('p', { className: 'oma-hint' }, t('backgroundByDefaultHint')),
+
+              h('label', { className: 'oma-label', htmlFor: `${baseId}-max-output` }, t('maxOutputCharsLabel')),
+              h('input', {
+                id: `${baseId}-max-output`,
+                className: runtimeNumbers.maxOutputChars !== null ? 'oma-input' : 'oma-input oma-input-error',
+                type: 'number',
+                min: 100,
+                step: 100,
+                value: draft.maxOutputChars,
+                disabled: !configWritable || saving,
+                onChange: (e) => patchDraft({ maxOutputChars: e.target.value }),
+              }),
+              h('p', { className: 'oma-hint' }, t('maxOutputCharsHint')),
+
+              h('label', { className: 'oma-label' }, t('timeoutSectionLabel')),
+              [['timeoutLow', 'timeoutLowLabel'], ['timeoutMedium', 'timeoutMediumLabel'], ['timeoutHigh', 'timeoutHighLabel'], ['timeoutMax', 'timeoutMaxLabel']].map(([field, labelKey]) =>
+                h('div', { key: field, className: 'oma-input-row' },
+                  h('span', { className: 'oma-label' }, t(labelKey)),
+                  h('input', {
+                    className: runtimeNumbers[field === 'timeoutLow' ? 'requestTimeoutMs' : `${field.replace('timeout', '').toLowerCase()}TimeoutMs`] !== null ? 'oma-input' : 'oma-input oma-input-error',
+                    type: 'number',
+                    min: 1000,
+                    step: 1000,
+                    value: draft[field],
+                    disabled: !configWritable || saving,
+                    'aria-label': t(labelKey),
+                    onChange: (e) => patchDraft({ [field]: e.target.value }),
+                  }),
+                ),
+              ),
+              !runtimeValid ? h('p', { className: 'oma-error', role: 'alert' }, t('runtimeInvalid')) : null,
+
               h('label', { className: 'oma-label', htmlFor: `${baseId}-cred-ref` }, t('credRefLabel')),
               h('input', {
                 id: `${baseId}-cred-ref`,

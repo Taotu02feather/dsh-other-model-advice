@@ -1,7 +1,7 @@
 {
   "name": "dsh-other-model-advice",
-  "version": "0.2.0",
-  "description": "DSH plugin for asking a separately configured advisory model with persistent, cache-aware context, patch suggestions, and a built-in plugin config panel.",
+  "version": "0.3.0",
+  "description": "DSH plugin for background, read-only advisory-model consultation with cache-aware threads, per-effort timeouts, larger outputs, patch suggestions, and a built-in config panel.",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -22,6 +22,7 @@
     "locale",
     "icon.svg",
     "docs/advisor-charter.md",
+    "docs/deepseek-flash-minimax-collaboration.md",
     "README.md",
     "LICENSE",
     "NOTICE"

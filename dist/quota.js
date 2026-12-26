@@ -160,6 +160,8 @@ export function adviseQuota(snapshot, config, nowMs = Date.now()) {
 export class QuotaService {
     snapshot = unavailableQuota();
     inFlight = null;
+    activeToken = null;
+    nextToken = 0;
     timer = null;
     abort = null;
     disposed = false;
@@ -174,8 +176,9 @@ export class QuotaService {
     updateConfig(config, adapter) {
         this.config = config;
         this.adapter = adapter;
-        if (!this.disposed && this.timer !== null)
-            void this.refresh().catch(() => undefined);
+        if (!this.disposed && (this.timer !== null || this.inFlight !== null)) {
+            void this.refresh({ supersede: true }).catch(() => undefined);
+        }
     }
     getCurrent() {
         return structuredClone(this.snapshot);
@@ -199,53 +202,76 @@ export class QuotaService {
         this.timer = null;
         this.abort?.abort();
         this.abort = null;
+        this.inFlight = null;
+        this.activeToken = null;
     }
-    async refresh() {
+    /**
+     * Join the current read when it was started for the same context. Explicit
+     * refresh (UI `?refresh=1`, the quota tool) and config changes pass
+     * `supersede: true`: an in-flight read that may have resolved an old
+     * credential is aborted and its late result is discarded, so a key
+     * save/clear can never be labelled with the previous credential's snapshot.
+     */
+    async refresh(options = {}) {
         if (this.disposed)
             return this.getCurrent();
-        if (this.inFlight)
+        if (this.inFlight && !options.supersede)
             return this.inFlight;
-        const operation = this.refreshOnce();
+        if (this.inFlight)
+            this.abort?.abort();
+        const token = ++this.nextToken;
+        this.activeToken = token;
+        const operation = this.refreshOnce(token);
         this.inFlight = operation;
         try {
             return await operation;
         }
         finally {
-            if (this.inFlight === operation)
+            if (this.activeToken === token) {
                 this.inFlight = null;
+                this.activeToken = null;
+                this.abort = null;
+            }
         }
     }
-    async refreshOnce() {
+    isCurrent(token) {
+        return !this.disposed && this.activeToken === token;
+    }
+    async refreshOnce(token) {
         let key;
         try {
             key = await this.resolveCredential();
         }
         catch (error) {
-            return this.fail(error, undefined);
+            return this.fail(error, undefined, token);
         }
+        if (!this.isCurrent(token))
+            return this.getCurrent();
         if (!key) {
             this.snapshot = noCredentialQuota();
             return this.getCurrent();
         }
-        this.abort = new AbortController();
+        const controller = new AbortController();
+        this.abort = controller;
         const timeout = AbortSignal.timeout(this.config.requestTimeoutMs);
-        const signal = AbortSignal.any([this.abort.signal, timeout]);
+        const signal = AbortSignal.any([controller.signal, timeout]);
         try {
             const snapshot = await this.adapter.quotaSnapshot(key, signal);
-            if (this.disposed)
+            if (!this.isCurrent(token))
                 return this.getCurrent();
             this.snapshot = snapshot;
             return this.getCurrent();
         }
         catch (error) {
-            return this.fail(error, key);
+            return this.fail(error, key, token);
         }
         finally {
-            this.abort = null;
+            if (this.abort === controller)
+                this.abort = null;
         }
     }
-    fail(error, key) {
-        if (this.disposed)
+    fail(error, key, token) {
+        if (!this.isCurrent(token))
             return this.getCurrent();
         const previous = this.snapshot;
         const hasLastKnown = previous.fetchedAt !== null || previous.usedPercent !== null;

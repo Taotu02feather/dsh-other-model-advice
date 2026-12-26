@@ -3,7 +3,13 @@ import { Config, resolveConfig, unwrapVolatileConfig } from './config.js'
 import { LedgerWriter } from './ledger.js'
 import type { ProviderAdapter } from './providers/types.js'
 import { createProvider } from './providers/registry.js'
-import { QuotaService } from './quota.js'
+import { QuotaService, type QuotaConfig } from './quota.js'
+import {
+  createQuotaResource,
+  QUOTA_ROUTE_PATH,
+  type QuotaWebResourceRoute,
+  type QuotaWebServerContextLike,
+} from './quota-http.js'
 import type { FsLike } from './references.js'
 import { AdvisorRuntime } from './runtime.js'
 import { AdvisorStore, type StorageDomainFacility } from './storage.js'
@@ -28,6 +34,7 @@ export interface PluginContextLike extends ToolsHostLike {
   storageDomain: StorageDomainFacility
   get(name: string): unknown
   effect(execute: () => (() => void | Promise<void>)): unknown
+  inject?(dependencies: readonly string[], callback: (webCtx: QuotaWebServerContextLike) => void): unknown
   on?(event: string, listener: (...args: unknown[]) => void): () => void
   logger?: { warn?(message: string): void; info?(message: string): void }
 }
@@ -141,9 +148,35 @@ export async function apply(ctx: PluginContextLike, rawConfig?: unknown): Promis
       cleanups.push(disposeVolatile)
     }
 
+    registerQuotaWebRoute(ctx, quotaService, () => config)
     quotaService.start()
   } catch (error) {
     await cleanup()
     throw error
   }
+}
+
+/**
+ * Optional Host half: when DSH's webServer service exists, publish one exact,
+ * authenticated route for the owner-only config UI. The nested Cordis scope and
+ * its effect dispose the route on plugin unload/HMR or webServer reload. When
+ * webServer is absent the injection callback simply never runs.
+ */
+export function registerQuotaWebRoute(
+  ctx: PluginContextLike,
+  quota: Pick<QuotaService, 'getCurrent' | 'refresh'>,
+  getConfig: () => QuotaConfig,
+): void {
+  if (typeof ctx.inject !== 'function') return
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(() => {
+      const route: QuotaWebResourceRoute = {
+        kind: 'exact',
+        path: QUOTA_ROUTE_PATH,
+        auth: 'required',
+        resource: createQuotaResource({ quota, getConfig }),
+      }
+      return webCtx.webServer.register(route)
+    }, 'dsh-other-model-advice: quota route')
+  })
 }

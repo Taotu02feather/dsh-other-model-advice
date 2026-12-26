@@ -1,6 +1,6 @@
 # dsh-other-model-advice
 
-一个 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见（含结构化补丁建议）。主模型自己裁决要提供哪些片段，并在核对后负责落地修改与验证；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒、缓存感知的请求重建，以及 DSH 插件页内的自带配置面板（星号遮罩填写 API Key 与增删/切换模型）。
+一个 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见（含结构化补丁建议）。主模型自己裁决要提供哪些片段，并在核对后负责落地修改与验证；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒、缓存感知的请求重建，以及 DSH 插件页内的自带配置面板（星号遮罩填写 API Key、查看订阅额度状态卡片与增删/切换模型）。
 
 要求 DeepSeek Harness `0.3.0-rc.5`、Node `>=24.22.3`。本包面向自带 MiniMax Go/M Plan 订阅额度的用户；只调用你配置的顾问接口和同一订阅的额度接口，不提供普通按量 Key 回退，也不会升级、购买或自动切换套餐。
 
@@ -14,7 +14,10 @@ dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 
 默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
 - 通过带星号/圆点遮罩的密码框填写或清除 API Key（走 DSH 官方 `credentials` 服务**只写存入本机 `$DSH_HOME/.credentials.yaml`**，不写入 `cordis.patch.yml`，不回显明文，也不会进入 Git 仓库）；
+- 在 API Key 区域下方、顾问模型选择上方查看 **订阅额度状态** 卡片：M Plan 周额度与 5 小时窗口额度的进度条、已用百分比、状态、本地化重置时间及快照时间。右上角 **刷新** 会触发一次额度查询；保存或清除 API Key 后自动重新拉取。卡片会标明缓存快照、已刷新、过期快照、未配置凭据或请求失败，请求失败不影响下方配置表单；
 - 增删 `allowedModels`、下拉切换默认顾问模型（不限 M4，MiniMax 发布新模型可直接添加）、切换国内站/国际站与缓存/注入开关，保存后即时生效。
+
+当 DSH 部署提供官方 `webServer` 时，Host 通过可选依赖注册精确路由 `GET /api/dsh-other-model-advice/quota`（`auth: 'required'` 并再次校验 owner principal，`Cache-Control: no-store`）；默认只读后台缓存，`?refresh=1` 才触发一次额度刷新。响应只包含白名单字段的脱敏 `snapshot`（周/5 小时用量、重置时间、状态、`source`、`stale`、`fetchedAt`、`error`）与 `advice`，绝不返回任何密钥或凭据明文。没有 `webServer` 时自动跳过；卸载或 HMR 时由 scoped effect 注销路由。
 
 也可在启动环境或 `$DSH_HOME/.env` 中设置 `MINIMAX_M_PLAN_API_KEY`；插件只通过 DSH 凭据服务解析引用名，不落盘、不写进日志。**未配置时插件仍可加载，调用会返回可读的降级说明，不发起顾问调用。**
 
@@ -58,6 +61,6 @@ dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 
 ## 已知未在开发时验证
 
-包内源码、类型检查和离线单元测试已覆盖请求构造、重试/失败、上下文与压缩、账本、凭据缺失和存储规则。**真实 MiniMax Go/M Plan Key 的联网调用、实际额度响应与 `cacheRead`/`cacheCreate` 命中，需要你配置订阅凭据后再验证**；未验证前不会把这些写成已通过。`maxOutputChars` 是提示性软限制，不是硬截断保证。
+包内源码、类型检查和离线单元测试已覆盖请求构造、重试/失败、上下文与压缩、账本、凭据缺失、存储规则，以及额度路由的认证/刷新/脱敏/注销和额度卡片的状态逻辑。**真实 MiniMax Go/M Plan Key 的联网调用、实际额度响应与 `cacheRead`/`cacheCreate` 命中，需要你配置订阅凭据后再验证**；浏览器中的最终视觉仍需安装并重载插件后确认。`maxOutputChars` 是提示性软限制，不是硬截断保证。
 
 许可证：MITNC-2.0 r2.2，见 `LICENSE` 与 `NOTICE`；该许可不向 Anthropic 授予权利，亦不允许 Claude 接触受约束材料。

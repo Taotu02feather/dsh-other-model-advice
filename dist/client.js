@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback, useId } = React
+    const { useState, useEffect, useCallback, useId, useRef } = React
 
     const ENTRY_ID = 'dsh-other-model-advice'
     const NS = 'dshOtherModelAdvice'
@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
     const CRED_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
     const LEGAL_KEY_RE = /^[\x21-\x7E]+$/
     const QUICK_MODELS = ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4-Highspeed']
+    const QUOTA_ROUTE = '/api/dsh-other-model-advice/quota'
+    const QUOTA_EXHAUSTED_RE = /exhaust|deplet|used.?up|耗尽|用尽|已用完/i
 
     const zh = {
       title: '外部顾问配置',
@@ -66,6 +68,44 @@ window.__ModuleLoader__.load({
       configUnavailable: '插件配置服务暂不可用（你仍可在上方单独保存或清除 API 密钥）。',
       configUnavailableDetail: '插件配置服务暂不可用：{reason}（你仍可在上方单独保存或清除 API 密钥）。',
       configReadOnly: '当前部署的配置文件为只读，无法通过页面保存配置项。',
+      quotaSection: '订阅额度状态',
+      quotaRefresh: '刷新',
+      quotaRefreshing: '刷新中…',
+      quotaLoading: '正在读取额度快照…',
+      quotaWeeklyTitle: 'M Plan 周额度',
+      quotaIntervalTitle: '5 小时窗口额度',
+      quotaUsed: '已用 {percent}%',
+      quotaPercentNoData: '—',
+      quotaStatusLine: '状态：{status}',
+      quotaResetLine: '重置：{time}',
+      quotaResetUnavailable: '暂无重置时间',
+      quotaUpdatedLine: '快照时间：{time}',
+      quotaNoDataHint: '暂无额度数据',
+      quotaBadgeCached: '缓存快照',
+      quotaBadgeRefreshed: '已刷新',
+      quotaBadgeStale: '过期快照',
+      quotaBadgeNoCredential: '未配置凭据',
+      quotaBadgeUnavailable: '暂无数据',
+      quotaBadgeError: '刷新失败',
+      quotaBadgeRequestError: '请求失败',
+      quotaBadgeLoading: '读取中…',
+      quotaNoCredentialHint: '尚未配置凭据，无法读取订阅额度；可在上方保存 API Key。',
+      quotaStaleHint: '当前显示的是上一次成功快照，最近一次刷新失败，数据可能已过期。',
+      quotaUnavailableHint: '尚未取得额度快照，可点击右上角“刷新”重试。',
+      quotaErrorHint: '最近一次刷新失败：{reason}',
+      quotaRequestErrorHint: '额度请求暂时失败（{reason}）；下方配置仍可正常使用。',
+      quotaCachedDataMayBeStale: '下方仍显示上次读取的结果，可能已过期。',
+      quotaCacheHint: '数据来自本机额度缓存；点“刷新”会查询一次订阅额度接口。',
+      quotaWindowNote: '5 小时窗口只反映部分模型余量，不代表所有顾问模型受限。',
+      quotaStatusNormal: '正常',
+      quotaStatusExhausted: '已用尽',
+      quotaStatusUnlimited: '无此限制',
+      quotaStatusUnknown: '未知',
+      quotaNetworkError: '网络异常',
+      quotaHttpError: 'HTTP {status}',
+      quotaInvalidResponse: '返回格式异常',
+      quotaOwnerDenied: '当前会话无权读取',
+      quotaNoErrorDetail: '未知错误',
     }
 
     const en = {
@@ -118,6 +158,44 @@ window.__ModuleLoader__.load({
       configUnavailable: 'Plugin config service is currently unavailable (you can still save or clear the API key above).',
       configUnavailableDetail: 'Plugin config service is currently unavailable: {reason} (you can still save or clear the API key above).',
       configReadOnly: 'Configuration is read-only in this deployment.',
+      quotaSection: 'Subscription quota status',
+      quotaRefresh: 'Refresh',
+      quotaRefreshing: 'Refreshing…',
+      quotaLoading: 'Loading quota snapshot…',
+      quotaWeeklyTitle: 'M Plan weekly quota',
+      quotaIntervalTitle: '5-hour window quota',
+      quotaUsed: '{percent}% used',
+      quotaPercentNoData: '—',
+      quotaStatusLine: 'Status: {status}',
+      quotaResetLine: 'Resets: {time}',
+      quotaResetUnavailable: 'No reset time',
+      quotaUpdatedLine: 'Snapshot: {time}',
+      quotaNoDataHint: 'No quota data',
+      quotaBadgeCached: 'Cached snapshot',
+      quotaBadgeRefreshed: 'Refreshed',
+      quotaBadgeStale: 'Stale snapshot',
+      quotaBadgeNoCredential: 'Credential not configured',
+      quotaBadgeUnavailable: 'No data',
+      quotaBadgeError: 'Refresh failed',
+      quotaBadgeRequestError: 'Request failed',
+      quotaBadgeLoading: 'Loading…',
+      quotaNoCredentialHint: 'No credential is configured, so subscription quota cannot be read. Save an API key above.',
+      quotaStaleHint: 'Showing the last successful snapshot after a failed refresh; it may be out of date.',
+      quotaUnavailableHint: 'No quota snapshot is available yet. Use Refresh to retry.',
+      quotaErrorHint: 'The latest refresh failed: {reason}',
+      quotaRequestErrorHint: 'The quota request failed ({reason}). The settings below remain usable.',
+      quotaCachedDataMayBeStale: 'The last retrieved result is still shown below and may be out of date.',
+      quotaCacheHint: 'Data comes from the local quota cache; Refresh makes one quota-endpoint request.',
+      quotaWindowNote: 'The 5-hour window reflects only some models and does not mean every advisor model is limited.',
+      quotaStatusNormal: 'Normal',
+      quotaStatusExhausted: 'Exhausted',
+      quotaStatusUnlimited: 'Not limited',
+      quotaStatusUnknown: 'Unknown',
+      quotaNetworkError: 'network error',
+      quotaHttpError: 'HTTP {status}',
+      quotaInvalidResponse: 'invalid response',
+      quotaOwnerDenied: 'this session is not allowed to read it',
+      quotaNoErrorDetail: 'unknown error',
     }
 
     function readDraftFromValue(value) {
@@ -152,6 +230,215 @@ window.__ModuleLoader__.load({
       return { ok: true, empty: false, value: trimmed }
     }
 
+    function isQuotaRecord(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+    }
+
+    function quotaError(code, status) {
+      const error = new Error(code)
+      error.quotaCode = code
+      if (typeof status === 'number') error.status = status
+      return error
+    }
+
+    function normalizeQuotaSnapshot(raw) {
+      if (!isQuotaRecord(raw)) throw quotaError('invalid')
+      const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+      const stringOrNull = (value) => (typeof value === 'string' ? value : null)
+      const statusOrNull = (value) => (
+        typeof value === 'number' && Number.isFinite(value)
+          ? value
+          : (typeof value === 'string' ? value : null)
+      )
+      return {
+        weeklyUsedPercent: numberOrNull(raw.weeklyUsedPercent),
+        weeklyResetAt: stringOrNull(raw.weeklyResetAt),
+        weeklyStatus: statusOrNull(raw.weeklyStatus),
+        intervalUsedPercent: numberOrNull(raw.intervalUsedPercent),
+        intervalResetAt: stringOrNull(raw.intervalResetAt),
+        intervalStatus: statusOrNull(raw.intervalStatus),
+        source: typeof raw.source === 'string' && raw.source ? raw.source : 'unavailable',
+        stale: raw.stale === true,
+        fetchedAt: stringOrNull(raw.fetchedAt),
+        error: stringOrNull(raw.error),
+      }
+    }
+
+    function normalizeQuotaPayload(value) {
+      if (!isQuotaRecord(value) || !isQuotaRecord(value.snapshot)) throw quotaError('invalid')
+      const adviceRaw = isQuotaRecord(value.advice) ? value.advice : null
+      const advice = adviceRaw
+        ? {
+            level: typeof adviceRaw.level === 'string' ? adviceRaw.level : 'unknown',
+            headline: typeof adviceRaw.headline === 'string' ? adviceRaw.headline : '',
+            details: Array.isArray(adviceRaw.details)
+              ? adviceRaw.details.filter((item) => typeof item === 'string')
+              : [],
+          }
+        : null
+      return { snapshot: normalizeQuotaSnapshot(value.snapshot), advice }
+    }
+
+    async function fetchQuotaSnapshot(fetchImpl, force, signal) {
+      const url = force ? `${QUOTA_ROUTE}?refresh=1` : QUOTA_ROUTE
+      let response
+      try {
+        response = await fetchImpl(url, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal,
+        })
+      } catch (error) {
+        if (error && error.name === 'AbortError') throw error
+        throw quotaError('network')
+      }
+      if (!response || typeof response.ok !== 'boolean') throw quotaError('network')
+      if (!response.ok) throw quotaError('http', typeof response.status === 'number' ? response.status : 0)
+      let body
+      try {
+        body = await response.json()
+      } catch {
+        throw quotaError('invalid')
+      }
+      return normalizeQuotaPayload(body)
+    }
+
+    function quotaRequestErrorInfo(error) {
+      if (error && typeof error === 'object' && typeof error.quotaCode === 'string') {
+        return typeof error.status === 'number'
+          ? { code: error.quotaCode, status: error.status }
+          : { code: error.quotaCode }
+      }
+      return { code: 'network' }
+    }
+
+    function quotaPercentValue(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null
+      return Math.max(0, Math.min(100, value))
+    }
+
+    function formatQuotaPercent(value) {
+      const safe = quotaPercentValue(value)
+      if (safe === null) return null
+      return String(Math.round(safe * 10) / 10)
+    }
+
+    function quotaStatusKind(value) {
+      if (value === null || value === undefined || value === '') return 'unknown'
+      const text = String(value).trim()
+      if (text === '2' || QUOTA_EXHAUSTED_RE.test(text)) return 'exhausted'
+      if (text === '1') return 'normal'
+      if (text === '3') return 'unlimited'
+      return 'other'
+    }
+
+    function quotaStatusLabel(value, t) {
+      const kind = quotaStatusKind(value)
+      if (kind === 'exhausted') return t('quotaStatusExhausted')
+      if (kind === 'normal') return t('quotaStatusNormal')
+      if (kind === 'unlimited') return t('quotaStatusUnlimited')
+      if (kind === 'unknown') return t('quotaStatusUnknown')
+      return String(value)
+    }
+
+    function quotaTone(value, status) {
+      const percent = quotaPercentValue(value)
+      if (quotaStatusKind(status) === 'exhausted') return 'error'
+      if (percent === null) return 'empty'
+      if (percent > 95) return 'error'
+      if (percent >= 60) return 'warn'
+      return 'ok'
+    }
+
+    function quotaLocaleTag() {
+      if (typeof document !== 'undefined'
+        && document.documentElement
+        && typeof document.documentElement.lang === 'string'
+        && document.documentElement.lang) {
+        return document.documentElement.lang
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language) {
+        return navigator.language
+      }
+      return undefined
+    }
+
+    function formatQuotaTime(value, localeTag) {
+      if (typeof value !== 'string' || !value.trim()) return null
+      const ms = Date.parse(value)
+      if (!Number.isFinite(ms)) return null
+      try {
+        return new Intl.DateTimeFormat(localeTag || undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms))
+      } catch {
+        try {
+          return new Date(ms).toLocaleString()
+        } catch {
+          return null
+        }
+      }
+    }
+
+    function quotaBadgeInfo(state) {
+      const snapshot = state.snapshot
+      if (state.error) return { key: 'quotaBadgeRequestError', tone: 'error' }
+      if (!snapshot) {
+        return state.loading || state.refreshing
+          ? { key: 'quotaBadgeLoading', tone: 'idle' }
+          : { key: 'quotaBadgeUnavailable', tone: 'warn' }
+      }
+      if (snapshot.source === 'no-credential') return { key: 'quotaBadgeNoCredential', tone: 'warn' }
+      if (snapshot.stale) return { key: 'quotaBadgeStale', tone: 'warn' }
+      if (snapshot.source === 'error') return { key: 'quotaBadgeError', tone: 'error' }
+      if (snapshot.source === 'unavailable' || snapshot.fetchedAt === null) return { key: 'quotaBadgeUnavailable', tone: 'warn' }
+      if (state.justRefreshed) return { key: 'quotaBadgeRefreshed', tone: 'ok' }
+      return { key: 'quotaBadgeCached', tone: 'idle' }
+    }
+
+    function quotaErrorReason(error, t) {
+      if (!error) return t('quotaNoErrorDetail')
+      if (error.code === 'network') return t('quotaNetworkError')
+      if (error.code === 'invalid') return t('quotaInvalidResponse')
+      if (error.status === 401 || error.status === 403) return t('quotaOwnerDenied')
+      if (typeof error.status === 'number' && error.status > 0) return t('quotaHttpError', { status: error.status })
+      return t('quotaNoErrorDetail')
+    }
+
+    function QuotaMeter({ t, title, percentValue, status, resetAt, localeTag }) {
+      const percent = quotaPercentValue(percentValue)
+      const percentText = percent === null
+        ? t('quotaPercentNoData')
+        : t('quotaUsed', { percent: formatQuotaPercent(percent) })
+      const statusText = quotaStatusLabel(status, t)
+      const resetText = formatQuotaTime(resetAt, localeTag)
+      const hasStatus = status !== null && status !== undefined && status !== ''
+      const hasData = percent !== null || hasStatus || resetText !== null
+      const tone = quotaTone(percent, status)
+      const width = percent === null ? 0 : percent
+      return h('div', { className: 'oma-quota-meter' },
+        h('div', { className: 'oma-quota-meter-head' },
+          h('span', { className: 'oma-quota-meter-title' }, title),
+          h('span', { className: `oma-quota-percent oma-quota-percent-${tone}` }, percentText),
+        ),
+        h('div', {
+          className: `oma-quota-track oma-quota-track-${tone}`,
+          role: 'progressbar',
+          'aria-label': title,
+          'aria-valuemin': 0,
+          'aria-valuemax': 100,
+          'aria-valuetext': percentText,
+          ...(percent === null ? {} : { 'aria-valuenow': Math.round(percent * 10) / 10 }),
+        }, h('div', { className: `oma-quota-fill oma-quota-fill-${tone}`, style: { width: `${width}%` } })),
+        hasData
+          ? h('div', { className: 'oma-quota-meta' },
+              h('span', null, t('quotaStatusLine', { status: statusText })),
+              h('span', null, t('quotaResetLine', { time: resetText || t('quotaResetUnavailable') })),
+            )
+          : h('p', { className: 'oma-quota-empty' }, t('quotaNoDataHint')),
+      )
+    }
+
     function sameDraft(a, b) {
       return a.region === b.region
         && a.defaultModel === b.defaultModel
@@ -179,6 +466,16 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false)
       const [clearing, setClearing] = useState(false)
       const [statusMsg, setStatusMsg] = useState(null)
+      const [quotaState, setQuotaState] = useState({
+        loading: true,
+        refreshing: false,
+        snapshot: null,
+        advice: null,
+        error: null,
+        justRefreshed: false,
+      })
+      const quotaSeqRef = useRef(0)
+      const quotaAbortRef = useRef(null)
 
       const activeRef = CRED_REF_RE.test(draft.credentialRef.trim()) ? draft.credentialRef.trim() : DEFAULT_REF
 
@@ -197,6 +494,43 @@ window.__ModuleLoader__.load({
           // Keep last known credential metadata on transient error.
         }
       }, [ctx])
+
+      const loadQuota = useCallback(async (force) => {
+        const seq = ++quotaSeqRef.current
+        if (quotaAbortRef.current) quotaAbortRef.current.abort()
+        const controller = new AbortController()
+        quotaAbortRef.current = controller
+        setQuotaState((prev) => ({
+          ...prev,
+          loading: prev.snapshot === null ? true : prev.loading,
+          refreshing: true,
+          error: null,
+          justRefreshed: false,
+        }))
+        try {
+          const payload = await fetchQuotaSnapshot(fetch, Boolean(force), controller.signal)
+          if (seq !== quotaSeqRef.current || controller.signal.aborted) return
+          setQuotaState({
+            loading: false,
+            refreshing: false,
+            snapshot: payload.snapshot,
+            advice: payload.advice,
+            error: null,
+            justRefreshed: Boolean(force),
+          })
+        } catch (error) {
+          if (seq !== quotaSeqRef.current || controller.signal.aborted) return
+          setQuotaState((prev) => ({
+            ...prev,
+            loading: false,
+            refreshing: false,
+            error: quotaRequestErrorInfo(error),
+            justRefreshed: false,
+          }))
+        } finally {
+          if (quotaAbortRef.current === controller) quotaAbortRef.current = null
+        }
+      }, [])
 
       useEffect(() => {
         const unsubScope = scope.subscribe(() => {
@@ -225,6 +559,15 @@ window.__ModuleLoader__.load({
         return off
       }, [ctx, activeRef, refreshCredential])
 
+      useEffect(() => {
+        void loadQuota(false)
+        return () => {
+          quotaSeqRef.current += 1
+          if (quotaAbortRef.current) quotaAbortRef.current.abort()
+          quotaAbortRef.current = null
+        }
+      }, [loadQuota])
+
       const hostDraft = readDraftFromValue(snapshot.value)
       const configAvailable = snapshot.status === 'ready'
       const configWritable = configAvailable && snapshot.writable !== false
@@ -234,6 +577,11 @@ window.__ModuleLoader__.load({
       const hasKeyChanges = !keyCheck.empty
       const hasChanges = hasConfigChanges || hasKeyChanges
       const invalid = !credRefValid || !keyCheck.ok || draft.allowedModels.length === 0
+      const quotaNeedsRefresh = hasKeyChanges || (hasConfigChanges && (
+        draft.region !== hostDraft.region
+        || draft.credentialRef.trim() !== hostDraft.credentialRef.trim()
+        || draft.quotaUrl.trim() !== hostDraft.quotaUrl.trim()
+      ))
 
       const patchDraft = (updater) => {
         setDraft((prev) => {
@@ -283,6 +631,7 @@ window.__ModuleLoader__.load({
           } else {
             await refreshCredential(activeRef)
             setStatusMsg({ tone: 'ok', text: t('keyClearedOk') })
+            void loadQuota(true)
           }
         } catch (error) {
           setStatusMsg({ tone: 'error', text: t('saveFailed', { reason: error instanceof Error ? error.message : String(error) }) })
@@ -331,11 +680,44 @@ window.__ModuleLoader__.load({
             await refreshCredential(activeRef)
           }
           setStatusMsg({ tone: 'ok', text: t('savedOk') })
+          if (quotaNeedsRefresh) void loadQuota(true)
         } catch (error) {
           setStatusMsg({ tone: 'error', text: t('saveFailed', { reason: error instanceof Error ? error.message : String(error) }) })
         } finally {
           setSaving(false)
         }
+      }
+
+      const quotaSnapshot = quotaState.snapshot
+      const quotaLocale = quotaLocaleTag()
+      const quotaBadge = quotaBadgeInfo(quotaState)
+      const quotaBadgeClass = quotaBadge.tone === 'ok'
+        ? 'oma-badge oma-badge-ok'
+        : quotaBadge.tone === 'warn'
+          ? 'oma-badge oma-badge-warn'
+          : quotaBadge.tone === 'error'
+            ? 'oma-badge oma-badge-error'
+            : 'oma-badge oma-badge-idle'
+      const quotaFetchedText = quotaSnapshot ? formatQuotaTime(quotaSnapshot.fetchedAt, quotaLocale) : null
+      let quotaNotice = null
+      let quotaNoticeClass = 'oma-quota-note'
+      if (quotaState.error) {
+        quotaNotice = t('quotaRequestErrorHint', { reason: quotaErrorReason(quotaState.error, t) })
+        if (quotaSnapshot) quotaNotice += ` ${t('quotaCachedDataMayBeStale')}`
+        quotaNoticeClass = 'oma-quota-error'
+      } else if (quotaSnapshot) {
+        if (quotaSnapshot.source === 'no-credential') {
+          quotaNotice = t('quotaNoCredentialHint')
+        } else if (quotaSnapshot.stale) {
+          quotaNotice = t('quotaStaleHint')
+        } else if (quotaSnapshot.source === 'error') {
+          quotaNotice = t('quotaErrorHint', { reason: quotaSnapshot.error || t('quotaNoErrorDetail') })
+          quotaNoticeClass = 'oma-quota-error'
+        } else if (quotaSnapshot.source === 'unavailable' || quotaSnapshot.fetchedAt === null) {
+          quotaNotice = t('quotaUnavailableHint')
+        }
+      } else if (!quotaState.loading && !quotaState.refreshing) {
+        quotaNotice = t('quotaUnavailableHint')
       }
 
       return h('div', { className: 'oma-root' },
@@ -390,6 +772,52 @@ window.__ModuleLoader__.load({
           !keyCheck.ok ? h('p', { className: 'oma-error' }, t('keyInvalid')) : null,
           !credInfo.writable ? h('p', { className: 'oma-hint' }, t('keyReadOnly')) : null,
           h('p', { className: 'oma-hint' }, t('keyHint', { ref: activeRef })),
+        ),
+
+        // Section 1b: Subscription quota status (below API Key, above advisor models)
+        h('section', { className: 'oma-section oma-quota', 'aria-label': t('quotaSection') },
+          h('div', { className: 'oma-quota-head' },
+            h('div', { className: 'oma-quota-heading' },
+              h('h4', { className: 'oma-section-title' }, t('quotaSection')),
+              h('span', { className: quotaBadgeClass, 'aria-live': 'polite' }, t(quotaBadge.key)),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'oma-btn oma-btn-ghost oma-quota-refresh',
+              disabled: quotaState.refreshing,
+              onClick: () => { void loadQuota(true) },
+            }, quotaState.refreshing ? t('quotaRefreshing') : t('quotaRefresh')),
+          ),
+          quotaSnapshot
+            ? h('div', { className: 'oma-quota-grid' },
+                h(QuotaMeter, {
+                  t,
+                  title: t('quotaWeeklyTitle'),
+                  percentValue: quotaSnapshot.weeklyUsedPercent,
+                  status: quotaSnapshot.weeklyStatus,
+                  resetAt: quotaSnapshot.weeklyResetAt,
+                  localeTag: quotaLocale,
+                }),
+                h(QuotaMeter, {
+                  t,
+                  title: t('quotaIntervalTitle'),
+                  percentValue: quotaSnapshot.intervalUsedPercent,
+                  status: quotaSnapshot.intervalStatus,
+                  resetAt: quotaSnapshot.intervalResetAt,
+                  localeTag: quotaLocale,
+                }),
+              )
+            : h('p', { className: 'oma-hint', role: 'status' },
+                quotaState.loading || quotaState.refreshing ? t('quotaLoading') : null,
+              ),
+          quotaNotice ? h('p', { className: quotaNoticeClass, role: 'status' }, quotaNotice) : null,
+          h('p', { className: 'oma-quota-note' }, t('quotaWindowNote')),
+          quotaSnapshot
+            ? h('div', { className: 'oma-quota-foot' },
+                quotaFetchedText ? h('span', { className: 'oma-hint' }, t('quotaUpdatedLine', { time: quotaFetchedText })) : null,
+                h('span', { className: 'oma-hint' }, t('quotaCacheHint')),
+              )
+            : null,
         ),
 
         !configAvailable
@@ -607,6 +1035,18 @@ window.__ModuleLoader__.load({
       ), 'dsh-other-model-advice: bundle config')
     }
 
+    // Pure helpers exposed for offline unit tests; not part of the public client contract.
+    exports.__omaInternals = Object.freeze({
+      fetchQuotaSnapshot,
+      normalizeQuotaPayload,
+      quotaRequestErrorInfo,
+      formatQuotaPercent,
+      formatQuotaTime,
+      quotaStatusKind,
+      quotaTone,
+      quotaBadgeInfo,
+      quotaErrorReason,
+    })
     exports.name = ENTRY_ID
     exports.inject = inject
     exports.apply = apply
@@ -644,6 +1084,30 @@ window.__ModuleLoader__.load({
 .oma-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500}
 .oma-badge-ok{background:rgba(34,197,94,.14);color:#16a34a}
 .oma-badge-warn{background:rgba(245,158,11,.14);color:#d97706}
+.oma-badge-error{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 14%,transparent);color:var(--dsw-alias-state-error-primary,#dc2626)}
+.oma-badge-idle{background:color-mix(in srgb,var(--dsw-alias-label-secondary,#888) 14%,transparent);color:var(--dsw-alias-label-secondary,#888)}
+.oma-quota-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.oma-quota-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.oma-btn.oma-quota-refresh{height:28px;padding:0 10px}
+.oma-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.oma-quota-meter{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));border-radius:var(--dsw-radius-md,6px);background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.04))}
+.oma-quota-meter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.oma-quota-meter-title{font-size:12px;font-weight:600}
+.oma-quota-percent{font-size:13px;font-weight:600;white-space:nowrap}
+.oma-quota-percent-ok{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.oma-quota-percent-warn{color:var(--dsw-alias-state-warn-primary,#d97706)}
+.oma-quota-percent-error{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.oma-quota-percent-empty{color:var(--dsw-alias-label-secondary,#888)}
+.oma-quota-track{width:100%;height:8px;border-radius:999px;overflow:hidden;background:var(--dsw-alias-border-l1,rgba(128,128,128,.2))}
+.oma-quota-fill{height:100%;border-radius:999px;transition:width .2s ease}
+.oma-quota-fill-ok{background:var(--dsw-alias-state-success-primary,#16a34a)}
+.oma-quota-fill-warn{background:var(--dsw-alias-state-warn-primary,#d97706)}
+.oma-quota-fill-error{background:var(--dsw-alias-state-error-primary,#dc2626)}
+.oma-quota-fill-empty{width:0}
+.oma-quota-meta{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--dsw-alias-label-secondary,#888)}
+.oma-quota-empty,.oma-quota-note{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,#888)}
+.oma-quota-error{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary,#dc2626)}
+.oma-quota-foot{display:flex;flex-direction:column;gap:2px}
 .oma-btn{height:32px;padding:0 12px;border-radius:var(--dsw-radius-md,6px);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
 .oma-btn:disabled{opacity:.5;cursor:default}
 .oma-btn-primary{border:none;background:var(--dsw-alias-state-business-primary,#2563eb);color:#fff}

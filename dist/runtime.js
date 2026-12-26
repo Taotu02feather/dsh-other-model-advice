@@ -110,7 +110,7 @@ export class AdvisorRuntime {
             // The service owns timeout plus abort wiring; an already aborted external
             // signal still prevents network work.
             if (!signal?.aborted)
-                await this.deps.quota.refresh();
+                await this.deps.quota.refresh({ supersede: true });
         }
         const snapshot = this.deps.quota.getCurrent();
         const advice = adviseQuota(snapshot, this.currentConfig, this.now().getTime());

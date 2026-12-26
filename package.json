@@ -1,6 +1,6 @@
 {
   "name": "dsh-other-model-advice",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH plugin for asking a separately configured advisory model with persistent, cache-aware context, patch suggestions, and a built-in plugin config panel.",
   "private": true,
   "type": "module",

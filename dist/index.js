@@ -3,6 +3,7 @@ import { Config, resolveConfig, unwrapVolatileConfig } from './config.js';
 import { LedgerWriter } from './ledger.js';
 import { createProvider } from './providers/registry.js';
 import { QuotaService } from './quota.js';
+import { createQuotaResource, QUOTA_ROUTE_PATH, } from './quota-http.js';
 import { AdvisorRuntime } from './runtime.js';
 import { AdvisorStore } from './storage.js';
 import { registerAdvisorTools } from './tools.js';
@@ -115,10 +116,32 @@ export async function apply(ctx, rawConfig) {
             });
             cleanups.push(disposeVolatile);
         }
+        registerQuotaWebRoute(ctx, quotaService, () => config);
         quotaService.start();
     }
     catch (error) {
         await cleanup();
         throw error;
     }
+}
+/**
+ * Optional Host half: when DSH's webServer service exists, publish one exact,
+ * authenticated route for the owner-only config UI. The nested Cordis scope and
+ * its effect dispose the route on plugin unload/HMR or webServer reload. When
+ * webServer is absent the injection callback simply never runs.
+ */
+export function registerQuotaWebRoute(ctx, quota, getConfig) {
+    if (typeof ctx.inject !== 'function')
+        return;
+    ctx.inject(['webServer'], (webCtx) => {
+        webCtx.effect(() => {
+            const route = {
+                kind: 'exact',
+                path: QUOTA_ROUTE_PATH,
+                auth: 'required',
+                resource: createQuotaResource({ quota, getConfig }),
+            };
+            return webCtx.webServer.register(route);
+        }, 'dsh-other-model-advice: quota route');
+    });
 }

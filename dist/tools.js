@@ -85,7 +85,7 @@ export function createToolDefinitions(runtime) {
         description: [
             'Ask a separately configured external advisory model for a read-only second opinion when judgment, debugging, derivation, design or review would benefit. You stay responsible for execution and verification; do not delegate the task itself.',
             'You decide what context to share. Prefer a concise, self-contained question plus only the relevant excerpts you select. Use context_excerpts for selected snippets from the main conversation or code; optionally use context_refs for specific files/lines. Never include credentials, tokens, private keys or unrelated sensitive data.',
-            'For a related follow-up use context:"keep" (or omit it) to reuse the same provider+model+context prefix and cache. Start context:"new" for a different topic. Changing model/provider archives the old context and rebuilds cache. Mode, effort and output length apply to this request. The response includes usage/cache read/create fields and a callId you can pass to advisor_log.',
+            'For a related follow-up use context:"keep" (or omit it) to reuse the same provider+model+context prefix and cache. Start context:"new" for a different topic. Changing model/provider archives the old context and rebuilds cache. Mode, effort and output length apply to this request. Use mode:"补丁" to ask the read-only advisor for structured edit/diff suggestions (returned in suggestedEdits) that you review, apply with your own editing tools, and verify. The response includes usage/cache read/create fields and a callId you can pass to advisor_log.',
         ].join(' '),
         parameters: {
             type: 'object',
@@ -94,7 +94,7 @@ export function createToolDefinitions(runtime) {
             properties: {
                 question: { type: 'string', description: 'The precise question for the advisor. Include the goal, constraints and expected output; do not include secrets.' },
                 model: { type: 'string', description: 'Optional model id. Use advisor_models to choose a currently allowed model; omit to use the current default.' },
-                mode: { type: 'string', enum: [...MODES], description: '解读=explain, 方案=options and plan, 推导=derive, 评审=review. Default 解读.' },
+                mode: { type: 'string', enum: [...MODES], description: '解读=explain, 方案=options and plan, 推导=derive, 评审=review, 补丁=read-only structured edit/diff suggestions for the lead model to review and apply. Default 解读.' },
                 effort: { type: 'string', enum: [...EFFORTS], description: 'Optional reasoning effort for this request: low, medium, high or max.' },
                 context: { type: 'string', description: 'Omit or "keep" for the current thread; "new" starts a fresh thread with a short handoff; any other string selects or creates a named thread for this main session.' },
                 maxOutputChars: { type: 'integer', description: 'Soft visible answer length in characters (integer >= 100). Defaults to the plugin setting.' },

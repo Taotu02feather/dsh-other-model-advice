@@ -1,5 +1,5 @@
 export const EFFORTS = ['low', 'medium', 'high', 'max'];
-export const MODES = ['解读', '方案', '推导', '评审'];
+export const MODES = ['解读', '方案', '推导', '评审', '补丁'];
 export const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
 export function emptyUsage() {
     return { ...ZERO_USAGE };

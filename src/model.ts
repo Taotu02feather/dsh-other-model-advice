@@ -1,8 +1,16 @@
 export const EFFORTS = ['low', 'medium', 'high', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
 
-export const MODES = ['解读', '方案', '推导', '评审'] as const
+export const MODES = ['解读', '方案', '推导', '评审', '补丁'] as const
 export type Mode = (typeof MODES)[number]
+
+export interface SuggestedEdit {
+  path: string
+  target: string | null
+  replacement: string | null
+  diff: string | null
+  format: 'replace' | 'unified-diff'
+}
 
 export interface Usage {
   input: number

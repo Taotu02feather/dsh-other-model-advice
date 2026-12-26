@@ -179,8 +179,21 @@ export class QuotaService {
   private timer: ReturnType<typeof setInterval> | null = null
   private abort: AbortController | null = null
   private disposed = false
+  private config: QuotaConfig
+  private adapter: Pick<ProviderAdapter, 'quotaSnapshot'>
+  private readonly resolveCredential: () => Promise<string | undefined>
 
-  constructor(private readonly deps: QuotaServiceDependencies) {}
+  constructor(deps: QuotaServiceDependencies) {
+    this.config = deps.config
+    this.adapter = deps.adapter
+    this.resolveCredential = deps.resolveCredential
+  }
+
+  updateConfig(config: QuotaConfig, adapter: Pick<ProviderAdapter, 'quotaSnapshot'>): void {
+    this.config = config
+    this.adapter = adapter
+    if (!this.disposed && this.timer !== null) void this.refresh()
+  }
 
   getCurrent(): QuotaSnapshot {
     return structuredClone(this.snapshot)
@@ -194,7 +207,7 @@ export class QuotaService {
     if (this.disposed || this.timer !== null) return
     this.timer = setInterval(() => {
       void this.refresh()
-    }, this.deps.config.refreshMs)
+    }, this.config.refreshMs)
     this.timer.unref?.()
     void this.refresh()
   }
@@ -222,7 +235,7 @@ export class QuotaService {
   private async refreshOnce(): Promise<QuotaSnapshot> {
     let key: string | undefined
     try {
-      key = await this.deps.resolveCredential()
+      key = await this.resolveCredential()
     } catch (error) {
       return this.fail(error, undefined)
     }
@@ -231,10 +244,10 @@ export class QuotaService {
       return this.getCurrent()
     }
     this.abort = new AbortController()
-    const timeout = AbortSignal.timeout(this.deps.config.requestTimeoutMs)
+    const timeout = AbortSignal.timeout(this.config.requestTimeoutMs)
     const signal = AbortSignal.any([this.abort.signal, timeout])
     try {
-      const snapshot = await this.deps.adapter.quotaSnapshot(key, signal)
+      const snapshot = await this.adapter.quotaSnapshot(key, signal)
       if (this.disposed) return this.getCurrent()
       this.snapshot = snapshot
       return this.getCurrent()

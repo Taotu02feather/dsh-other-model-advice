@@ -6,6 +6,130 @@ export const GLOBAL_BASE_URL = 'https://api.minimax.io/anthropic';
 export const CN_QUOTA_URL = 'https://api.minimax.cn/backend/account/token_plan/remains_percent';
 export const GLOBAL_QUOTA_URL = 'https://api.minimax.io/backend/account/token_plan/remains_percent';
 const CREDENTIAL_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write');
+export function createVolatileRef(initial) {
+    let current = structuredClone(initial);
+    return Object.freeze({
+        get: () => current,
+        [VOLATILE_WRITE]: (next) => {
+            current = structuredClone(next);
+        },
+    });
+}
+export function isVolatileRef(value) {
+    return typeof value === 'object' && value !== null && typeof Reflect.get(value, 'get') === 'function';
+}
+/** Unwrap any Cordis/Cosmokit volatile references into plain config data. */
+export function unwrapVolatileConfig(raw) {
+    if (isVolatileRef(raw))
+        return unwrapVolatileConfig(raw.get());
+    if (Array.isArray(raw))
+        return raw.map((item) => unwrapVolatileConfig(item));
+    if (typeof raw === 'object' && raw !== null) {
+        return Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, unwrapVolatileConfig(value)]));
+    }
+    return raw;
+}
+export const VOLATILE_CONFIG_KEYS = [
+    'region',
+    'defaultModel',
+    'allowedModels',
+    'credentialRef',
+    'baseUrl',
+    'quotaUrl',
+    'explicitCacheControl',
+    'injectCharter',
+    'injectQuota',
+];
+const SCHEMASTERY_CONFIG_JSON = {
+    uid: 32,
+    refs: {
+        '2': { type: 'const', meta: { required: true }, value: 'cn' },
+        '4': { type: 'const', meta: { required: true }, value: 'global' },
+        '6': { type: 'union', meta: { default: 'cn', volatile: true }, list: [2, 4] },
+        '9': { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } },
+        '10': { type: 'string', meta: {} },
+        '13': { type: 'array', meta: { default: ['MiniMax-M4'], volatile: true }, inner: 10 },
+        '16': { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
+        '19': { type: 'string', meta: { default: '', volatile: true } },
+        '22': { type: 'string', meta: { default: '', volatile: true } },
+        '25': { type: 'boolean', meta: { default: true, volatile: true } },
+        '28': { type: 'boolean', meta: { default: true, volatile: true } },
+        '31': { type: 'boolean', meta: { default: true, volatile: true } },
+        '32': {
+            type: 'object',
+            meta: { default: {} },
+            dict: {
+                region: 6,
+                defaultModel: 9,
+                allowedModels: 13,
+                credentialRef: 16,
+                baseUrl: 19,
+                quotaUrl: 22,
+                explicitCacheControl: 25,
+                injectCharter: 28,
+                injectQuota: 31,
+            },
+        },
+    },
+};
+/**
+ * Schemastery- and Standard-Schema-compatible live Config descriptor consumed
+ * by DSH's Cordis Loader, dsh-settings, and the plugin's browser config UI.
+ * Never carries secrets: credentialRef stores only the reference name.
+ */
+export const Config = {
+    type: 'object',
+    meta: { default: {} },
+    dict: {
+        region: { type: 'union', meta: { default: 'cn', volatile: true }, list: [{ type: 'const', meta: { required: true }, value: 'cn' }, { type: 'const', meta: { required: true }, value: 'global' }] },
+        defaultModel: { type: 'string', meta: { default: 'MiniMax-M4', volatile: true } },
+        allowedModels: { type: 'array', meta: { default: ['MiniMax-M4'], volatile: true }, inner: { type: 'string', meta: {} } },
+        credentialRef: { type: 'string', meta: { default: 'MINIMAX_M_PLAN_API_KEY', volatile: true } },
+        baseUrl: { type: 'string', meta: { default: '', volatile: true } },
+        quotaUrl: { type: 'string', meta: { default: '', volatile: true } },
+        explicitCacheControl: { type: 'boolean', meta: { default: true, volatile: true } },
+        injectCharter: { type: 'boolean', meta: { default: true, volatile: true } },
+        injectQuota: { type: 'boolean', meta: { default: true, volatile: true } },
+    },
+    toJSON() {
+        return structuredClone(SCHEMASTERY_CONFIG_JSON);
+    },
+    '~standard': {
+        version: 1,
+        vendor: 'dsh-other-model-advice',
+        validate(raw) {
+            const plain = unwrapVolatileConfig(raw);
+            try {
+                const resolved = resolveConfig(plain);
+                const base = plain && typeof plain === 'object' && !Array.isArray(plain)
+                    ? structuredClone(plain)
+                    : {};
+                const rawBaseUrl = typeof base.baseUrl === 'string' ? base.baseUrl.trim() : '';
+                const rawQuotaUrl = typeof base.quotaUrl === 'string' ? base.quotaUrl.trim() : '';
+                return {
+                    value: {
+                        ...base,
+                        region: createVolatileRef(resolved.region),
+                        defaultModel: createVolatileRef(resolved.defaultModel),
+                        allowedModels: createVolatileRef(resolved.allowedModels),
+                        credentialRef: createVolatileRef(resolved.credentialRef),
+                        baseUrl: createVolatileRef(rawBaseUrl),
+                        quotaUrl: createVolatileRef(rawQuotaUrl),
+                        explicitCacheControl: createVolatileRef(resolved.explicitCacheControl),
+                        injectCharter: createVolatileRef(resolved.injectCharter),
+                        injectQuota: createVolatileRef(resolved.injectQuota),
+                    },
+                };
+            }
+            catch (error) {
+                return {
+                    issues: [{ message: error instanceof Error ? error.message : String(error) }],
+                };
+            }
+        },
+    },
+};
 export class ConfigError extends Error {
     constructor(message) {
         super(`dsh-other-model-advice configuration: ${message}`);

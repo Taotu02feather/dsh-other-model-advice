@@ -1,5 +1,5 @@
 import { loadCharter, renderCharter, charterFile } from './charter.js'
-import { resolveConfig } from './config.js'
+import { Config, resolveConfig, unwrapVolatileConfig } from './config.js'
 import { LedgerWriter } from './ledger.js'
 import type { ProviderAdapter } from './providers/types.js'
 import { createProvider } from './providers/registry.js'
@@ -11,6 +11,7 @@ import { registerAdvisorTools, type ToolsHostLike } from './tools.js'
 
 export const name = 'dsh-other-model-advice'
 export const inject = ['tools', 'systemPrompt', 'credentials', 'storageDomain']
+export { Config }
 
 interface CredentialsHostLike {
   resolve(ref: unknown): Promise<{ value?: unknown; source?: unknown } | undefined>
@@ -27,6 +28,7 @@ export interface PluginContextLike extends ToolsHostLike {
   storageDomain: StorageDomainFacility
   get(name: string): unknown
   effect(execute: () => (() => void | Promise<void>)): unknown
+  on?(event: string, listener: (...args: unknown[]) => void): () => void
   logger?: { warn?(message: string): void; info?(message: string): void }
 }
 
@@ -44,7 +46,7 @@ function resolveFsService(ctx: PluginContextLike): FsLike | undefined {
  * and all registered resources are torn down in reverse order on unload/HMR.
  */
 export async function apply(ctx: PluginContextLike, rawConfig?: unknown): Promise<void> {
-  const config = resolveConfig(rawConfig)
+  let config = resolveConfig(unwrapVolatileConfig(rawConfig))
   const adapter: ProviderAdapter = createProvider(config)
   const resolveCredential = async (ref: string): Promise<string | undefined> => {
     const hit = await ctx.credentials.resolve(ref)
@@ -100,28 +102,43 @@ export async function apply(ctx: PluginContextLike, rawConfig?: unknown): Promis
     const toolDisposer = registerAdvisorTools(ctx, runtime)
     cleanups.push(toolDisposer)
 
-    if (config.injectCharter) {
-      const path = charterFile(config.charterPath)
-      const loaded = await loadCharter(path, runtime.getDefaultModel())
-      if (loaded.fallback) ctx.logger?.warn?.('dsh-other-model-advice: charter file is missing or empty; using the built-in fallback charter.')
-      const dispose = ctx.systemPrompt.section({
-        name: 'dsh-other-model-advice-charter',
-        order: config.promptOrder,
-        interpolate: false,
-        text: () => renderCharter(loaded.template, runtime.getDefaultModel()),
-      })
-      cleanups.push(dispose)
+    const charterSourcePath = charterFile(config.charterPath)
+    const loadedCharter = await loadCharter(charterSourcePath, runtime.getDefaultModel())
+    if (config.injectCharter && loadedCharter.fallback) {
+      ctx.logger?.warn?.('dsh-other-model-advice: charter file is missing or empty; using the built-in fallback charter.')
     }
+    cleanups.push(ctx.systemPrompt.section({
+      name: 'dsh-other-model-advice-charter',
+      order: config.promptOrder,
+      interpolate: false,
+      text: () => (runtime.config.injectCharter ? renderCharter(loadedCharter.template, runtime.getDefaultModel()) : ''),
+    }))
 
-    if (config.injectQuota) {
-      const dispose = ctx.systemPrompt.context({
-        name: 'dsh-other-model-advice-quota',
-        order: config.promptOrder + 1,
-        interpolate: false,
-        required: true,
-        text: () => runtime.getQuotaText(),
+    cleanups.push(ctx.systemPrompt.context({
+      name: 'dsh-other-model-advice-quota',
+      order: config.promptOrder + 1,
+      interpolate: false,
+      required: true,
+      text: () => (runtime.config.injectQuota ? runtime.getQuotaText() : ''),
+    }))
+
+    if (typeof ctx.on === 'function') {
+      const disposeVolatile = ctx.on('loader/volatile-update', () => {
+        try {
+          const previousDefault = config.defaultModel
+          const next = resolveConfig(unwrapVolatileConfig(rawConfig))
+          const nextAdapter = createProvider(next)
+          config = next
+          runtime.updateConfig(next, nextAdapter)
+          quotaService.updateConfig(next, nextAdapter)
+          if (next.defaultModel !== previousDefault) {
+            void store.setDefaultModel(next.defaultModel, new Date().toISOString()).catch(() => undefined)
+          }
+        } catch (error) {
+          ctx.logger?.warn?.(`dsh-other-model-advice: ignored invalid volatile config update: ${error instanceof Error ? error.message : String(error)}`)
+        }
       })
-      cleanups.push(dispose)
+      cleanups.push(disposeVolatile)
     }
 
     quotaService.start()

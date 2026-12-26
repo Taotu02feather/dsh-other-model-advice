@@ -20,7 +20,66 @@ export const MODE_INSTRUCTIONS = {
     方案: '方案模式：列出一个或多个可行方案，比较成本、风险与收益，明确推荐项，并给出可执行的落地步骤和验收点。',
     推导: '推导模式：明确假设和符号，按步骤推导，检查边界情况，最后给出结论与适用条件。',
     评审: '评审模式：先按严重程度列问题并给出证据或位置，再给最小修改建议；区分真实缺陷、风险和风格偏好。',
+    补丁: [
+        '补丁模式：你仍然是只读顾问，不能直接改文件。先用一句话说明改动结论与涉及文件，再按文件给出明确、可直接核对并落地的最小改动块，最后列出风险与验证点。',
+        '每个改动块优先使用以下精准替换块格式（便于主模型核对后直接应用）：',
+        '```edit path="相对路径"',
+        '<<<TARGET',
+        '（原文件中的精确片段）',
+        '===',
+        '（替换为的新片段）',
+        '>>>',
+        '```',
+        '也可使用标准 ```diff 代码块（含 --- / +++ / @@）。不要臆造未提供的文件内容；缺少上下文时明确说明。',
+    ].join('\n'),
 };
+function cleanDiffPath(raw) {
+    const trimmed = raw.trim().replace(/^["']|["']$/g, '').split(/\t/)[0]?.trim() ?? '';
+    if (trimmed === '/dev/null')
+        return '';
+    return trimmed.replace(/^[ab]\//, '');
+}
+/**
+ * Pure parser for advisor patch-mode responses. Extracts structured edit/diff
+ * suggestions for the lead model to review and apply via DSH's own tools.
+ */
+export function extractSuggestedEdits(answer) {
+    const edits = [];
+    const editBlockRe = /```edit[ \t]+path=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s\r\n`]+))[ \t]*\r?\n([\s\S]*?)```/g;
+    for (const match of answer.matchAll(editBlockRe)) {
+        const path = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+        const body = match[4] ?? '';
+        if (!path)
+            continue;
+        const blockMatch = /<<<TARGET\r?\n([\s\S]*?)\r?\n===\r?\n([\s\S]*?)\r?\n>>>(?:\r?\n|$)/.exec(body);
+        if (!blockMatch)
+            continue;
+        edits.push({
+            path,
+            target: blockMatch[1] ?? '',
+            replacement: blockMatch[2] ?? '',
+            diff: null,
+            format: 'replace',
+        });
+    }
+    const diffBlockRe = /```diff[ \t]*\r?\n([\s\S]*?)```/g;
+    for (const match of answer.matchAll(diffBlockRe)) {
+        const diff = (match[1] ?? '').trimEnd();
+        if (!diff.trim())
+            continue;
+        const plus = /^\+\+\+[ \t]+(.+)$/m.exec(diff);
+        const minus = /^---[ \t]+(.+)$/m.exec(diff);
+        const path = (plus ? cleanDiffPath(plus[1] ?? '') : '') || (minus ? cleanDiffPath(minus[1] ?? '') : '') || 'unknown';
+        edits.push({
+            path,
+            target: null,
+            replacement: null,
+            diff,
+            format: 'unified-diff',
+        });
+    }
+    return edits;
+}
 const EFFORT_LABEL = {
     low: 'low（轻量）',
     medium: 'medium（均衡）',

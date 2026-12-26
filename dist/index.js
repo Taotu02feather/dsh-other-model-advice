@@ -1,5 +1,5 @@
 import { loadCharter, renderCharter, charterFile } from './charter.js';
-import { resolveConfig } from './config.js';
+import { Config, resolveConfig, unwrapVolatileConfig } from './config.js';
 import { LedgerWriter } from './ledger.js';
 import { createProvider } from './providers/registry.js';
 import { QuotaService } from './quota.js';
@@ -8,6 +8,7 @@ import { AdvisorStore } from './storage.js';
 import { registerAdvisorTools } from './tools.js';
 export const name = 'dsh-other-model-advice';
 export const inject = ['tools', 'systemPrompt', 'credentials', 'storageDomain'];
+export { Config };
 function resolveFsService(ctx) {
     const fsCandidate = ctx.get('fs');
     return fsCandidate && typeof fsCandidate === 'object'
@@ -21,7 +22,7 @@ function resolveFsService(ctx) {
  * and all registered resources are torn down in reverse order on unload/HMR.
  */
 export async function apply(ctx, rawConfig) {
-    const config = resolveConfig(rawConfig);
+    let config = resolveConfig(unwrapVolatileConfig(rawConfig));
     const adapter = createProvider(config);
     const resolveCredential = async (ref) => {
         const hit = await ctx.credentials.resolve(ref);
@@ -77,28 +78,42 @@ export async function apply(ctx, rawConfig) {
         });
         const toolDisposer = registerAdvisorTools(ctx, runtime);
         cleanups.push(toolDisposer);
-        if (config.injectCharter) {
-            const path = charterFile(config.charterPath);
-            const loaded = await loadCharter(path, runtime.getDefaultModel());
-            if (loaded.fallback)
-                ctx.logger?.warn?.('dsh-other-model-advice: charter file is missing or empty; using the built-in fallback charter.');
-            const dispose = ctx.systemPrompt.section({
-                name: 'dsh-other-model-advice-charter',
-                order: config.promptOrder,
-                interpolate: false,
-                text: () => renderCharter(loaded.template, runtime.getDefaultModel()),
-            });
-            cleanups.push(dispose);
+        const charterSourcePath = charterFile(config.charterPath);
+        const loadedCharter = await loadCharter(charterSourcePath, runtime.getDefaultModel());
+        if (config.injectCharter && loadedCharter.fallback) {
+            ctx.logger?.warn?.('dsh-other-model-advice: charter file is missing or empty; using the built-in fallback charter.');
         }
-        if (config.injectQuota) {
-            const dispose = ctx.systemPrompt.context({
-                name: 'dsh-other-model-advice-quota',
-                order: config.promptOrder + 1,
-                interpolate: false,
-                required: true,
-                text: () => runtime.getQuotaText(),
+        cleanups.push(ctx.systemPrompt.section({
+            name: 'dsh-other-model-advice-charter',
+            order: config.promptOrder,
+            interpolate: false,
+            text: () => (runtime.config.injectCharter ? renderCharter(loadedCharter.template, runtime.getDefaultModel()) : ''),
+        }));
+        cleanups.push(ctx.systemPrompt.context({
+            name: 'dsh-other-model-advice-quota',
+            order: config.promptOrder + 1,
+            interpolate: false,
+            required: true,
+            text: () => (runtime.config.injectQuota ? runtime.getQuotaText() : ''),
+        }));
+        if (typeof ctx.on === 'function') {
+            const disposeVolatile = ctx.on('loader/volatile-update', () => {
+                try {
+                    const previousDefault = config.defaultModel;
+                    const next = resolveConfig(unwrapVolatileConfig(rawConfig));
+                    const nextAdapter = createProvider(next);
+                    config = next;
+                    runtime.updateConfig(next, nextAdapter);
+                    quotaService.updateConfig(next, nextAdapter);
+                    if (next.defaultModel !== previousDefault) {
+                        void store.setDefaultModel(next.defaultModel, new Date().toISOString()).catch(() => undefined);
+                    }
+                }
+                catch (error) {
+                    ctx.logger?.warn?.(`dsh-other-model-advice: ignored invalid volatile config update: ${error instanceof Error ? error.message : String(error)}`);
+                }
             });
-            cleanups.push(dispose);
+            cleanups.push(disposeVolatile);
         }
         quotaService.start();
     }

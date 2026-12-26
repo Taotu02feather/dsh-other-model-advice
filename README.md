@@ -1,18 +1,22 @@
 # dsh-other-model-advice
 
-一个只在 Host 侧运行的 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见。主模型自己裁决要提供哪些片段；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒，以及缓存感知的请求重建。不需要客户端插件。
+一个 DeepSeek Harness 插件：让你的主模型按需向单独配置的顾问模型要一份只读的第二意见（含结构化补丁建议）。主模型自己裁决要提供哪些片段，并在核对后负责落地修改与验证；插件负责显式调用、会话隔离、持久上下文、用量账本、额度提醒、缓存感知的请求重建，以及 DSH 插件页内的自带配置面板（星号遮罩填写 API Key 与增删/切换模型）。
 
 要求 DeepSeek Harness `0.3.0-rc.5`、Node `>=24.22.3`。本包面向自带 MiniMax Go/M Plan 订阅额度的用户；只调用你配置的顾问接口和同一订阅的额度接口，不提供普通按量 Key 回退，也不会升级、购买或自动切换套餐。
 
 ## 安装与凭据
 
-从 Git 仓库安装到 DSH profile（也可在 DSH 的插件管理界面填仓库地址）：
+可在 DSH 侧边栏 **插件（Plugins）→ 添加插件** 中直接填入仓库地址安装，或用 CLI 安装到指定 profile：
 
 ```sh
 dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 ```
 
-默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。把真实 Key 放进 DSH 官方凭据层，例如在你启动 DSH 的环境里设置它，或写入 `$DSH_HOME/.env` / DSH 凭据界面；插件只通过 DSH 凭据服务解析这个引用名，不读取值、不落盘、不写进日志。**未配置时插件仍可加载，引用会返回可读的降级说明，不发起顾问调用。**
+默认凭据引用名是 `MINIMAX_M_PLAN_API_KEY`。安装启用后，打开 **侧边栏 → 插件 → 跨模型顾问** 即可在插件配置面板里：
+- 通过带星号/圆点遮罩的密码框填写或清除 API Key（走 DSH 官方 `credentials` 服务**只写存入本机 `$DSH_HOME/.credentials.yaml`**，不写入 `cordis.patch.yml`，不回显明文，也不会进入 Git 仓库）；
+- 增删 `allowedModels`、下拉切换默认顾问模型（不限 M4，MiniMax 发布新模型可直接添加）、切换国内站/国际站与缓存/注入开关，保存后即时生效。
+
+也可在启动环境或 `$DSH_HOME/.env` 中设置 `MINIMAX_M_PLAN_API_KEY`；插件只通过 DSH 凭据服务解析引用名，不落盘、不写进日志。**未配置时插件仍可加载，调用会返回可读的降级说明，不发起顾问调用。**
 
 可选地通过 DSH profile 的插件配置覆盖以下字段（不必改 DSH 的其他 provider 条目）：
 
@@ -34,7 +38,7 @@ dsh plugin --profile <profile> add github:Taotu02feather/dsh-other-model-advice
 
 ## 给主模型的工具
 
-- `advisor_ask`：`question`；可选 `model`、`mode`（解读/方案/推导/评审）、`effort`（low/medium/high/max）、`maxOutputChars`、`context`、`context_excerpts`、`context_refs`。**上下文由主模型自主挑选**：`context_excerpts` 接入选定的主对话或代码片段，`context_refs` 指定可读的 `path` 或 `path:start-end`（相对主会话 cwd），两者合计受 `maxRefChars` 限制；引用经 DSH 文件服务读取并标注/截断，疑似凭据或私钥文件会被拒绝。不要把密钥放进问题、摘录或引用。返回回答、实际模型、上下文身份、`usage`（含 `cacheRead`/`cacheCreate`）、累计 `cacheHitRate`、`callId`、说明；正常调用还会追加账本。
+- `advisor_ask`：`question`；可选 `model`、`mode`（解读/方案/推导/评审/补丁）、`effort`（low/medium/high/max）、`maxOutputChars`、`context`、`context_excerpts`、`context_refs`。**上下文由主模型自主挑选**：`context_excerpts` 接入选定的主对话或代码片段，`context_refs` 指定可读的 `path` 或 `path:start-end`（相对主会话 cwd），两者合计受 `maxRefChars` 限制；引用经 DSH 文件服务读取并标注/截断，疑似凭据或私钥文件（含软链真实路径）会被拒绝。不要把密钥放进问题、摘录或引用。`mode: "补丁"` 仍保持顾问纯只读，同时从回答中解析结构化编辑/diff 块返回在 `suggestedEdits` 中，由主模型审阅后使用自身编辑工具落地并验证。返回回答、实际模型、上下文身份、`usage`（含 `cacheRead`/`cacheCreate`）、累计 `cacheHitRate`、`callId`、说明；正常调用还会追加账本。
 - `advisor_models`：当前允许的模型、能力元数据、当前默认值、主会话最近实际使用的模型。
 - `advisor_default_model`：修改持久化的默认模型覆盖，受 `allowedModels` 限制。
 - `advisor_quota`：返回统一额度快照与建议。默认只读当前后台快照；`refresh: true` 才主动请求额度接口。无可信数据时是 unknown，不把未知当 0%；失败保留最后成功值并标 stale。

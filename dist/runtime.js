@@ -3,7 +3,7 @@ import { buildMessages, chooseCompactionPlan, makeHandoff, needsCompaction, sort
 import { collectContext } from './references.js';
 import { makeCallId, sanitizeLedgerText } from './ledger.js';
 import { EFFORTS, MODES, answerText, cacheHitRate, clipCodePoints, codePointLength, emptyUsage, normalizeWhitespace, redactSecret, roundRate, safeErrorText, ZERO_USAGE, } from './model.js';
-import { buildAdvisorSystem, buildUserContent } from './prompts.js';
+import { buildAdvisorSystem, buildUserContent, extractSuggestedEdits } from './prompts.js';
 import { adviseQuota, quotaContextText } from './quota.js';
 import { emptySession, emptyStats, sha256Hex, } from './storage.js';
 import { addStats } from './model.js';
@@ -39,58 +39,66 @@ export class AdvisorRuntime {
     deps;
     locks = new Map();
     now;
+    currentConfig;
+    currentAdapter;
     constructor(deps) {
         this.deps = deps;
         this.now = deps.now ?? (() => new Date());
+        this.currentConfig = deps.config;
+        this.currentAdapter = deps.adapter;
     }
     get config() {
-        return this.deps.config;
+        return this.currentConfig;
+    }
+    updateConfig(config, adapter) {
+        this.currentConfig = config;
+        this.currentAdapter = adapter;
     }
     getDefaultModel() {
         const global = this.deps.store.getGlobal();
-        if (global.defaultModel && this.deps.config.allowedModels.includes(global.defaultModel))
+        if (global.defaultModel && this.currentConfig.allowedModels.includes(global.defaultModel))
             return global.defaultModel;
-        return this.deps.config.defaultModel;
+        return this.currentConfig.defaultModel;
     }
     getCharterSourcePath() {
-        return this.deps.config.charterPath;
+        return this.currentConfig.charterPath;
     }
     getQuotaSnapshot() {
         return this.deps.quota.getCurrent();
     }
     getQuotaText() {
-        return quotaContextText(this.deps.quota.getCurrent(), this.deps.config, this.now().getTime());
+        return quotaContextText(this.deps.quota.getCurrent(), this.currentConfig, this.now().getTime());
     }
     resolveFs() {
         return this.deps.getFs ? this.deps.getFs() : this.deps.fs;
     }
     getModels(sessionId) {
         const session = this.deps.store.getSession(sessionId);
-        const allowed = new Set(this.deps.config.allowedModels);
+        const allowed = new Set(this.currentConfig.allowedModels);
         const recent = (session?.recentModels ?? [])
             .filter((entry) => allowed.has(entry.model))
             .map((entry) => ({ ...entry }));
         return {
-            providerId: this.deps.config.providerId,
-            api: this.deps.config.api,
+            providerId: this.currentConfig.providerId,
+            api: this.currentConfig.api,
             defaultModel: this.getDefaultModel(),
-            providerDefaultModel: this.deps.config.defaultModel,
-            allowedModels: [...this.deps.config.allowedModels],
+            providerDefaultModel: this.currentConfig.defaultModel,
+            allowedModels: [...this.currentConfig.allowedModels],
             recentModels: recent,
-            models: this.deps.config.allowedModels.map((id) => {
-                const meta = this.deps.config.modelMeta[id] ?? {};
+            models: this.currentConfig.allowedModels.map((id) => {
+                const meta = this.currentConfig.modelMeta[id] ?? {};
                 return {
                     ...structuredClone(meta),
                     id,
-                    providerId: this.deps.config.providerId,
-                    api: this.deps.config.api,
+                    providerId: this.currentConfig.providerId,
+                    api: this.currentConfig.api,
                     available: true,
                 };
             }),
         };
     }
     async setDefaultModel(model) {
-        if (!this.deps.config.allowedModels.includes(model)) {
+        if (!this.currentConfig.allowedModels.includes(model)) {
             throw new Error(`Model ${JSON.stringify(model)} is not in allowedModels`);
         }
         const previousDefault = this.getDefaultModel();
@@ -105,7 +113,7 @@ export class AdvisorRuntime {
                 await this.deps.quota.refresh();
         }
         const snapshot = this.deps.quota.getCurrent();
-        const advice = adviseQuota(snapshot, this.deps.config, this.now().getTime());
+        const advice = adviseQuota(snapshot, this.currentConfig, this.now().getTime());
         return { snapshot, advice, text: this.getQuotaText() };
     }
     async log(input, invocation) {
@@ -118,7 +126,7 @@ export class AdvisorRuntime {
         const entry = await this.deps.ledger.append({
             callId,
             kind: 'adoption',
-            provider: this.deps.config.providerId,
+            provider: this.currentConfig.providerId,
             model: input.model ?? null,
             contextKey: input.contextKey ?? null,
             weeklyUsedPercent: snapshot.usedPercent,
@@ -241,7 +249,7 @@ export class AdvisorRuntime {
         return {
             answer: '',
             model: args.model,
-            provider: args.context?.providerId ?? this.deps.config.providerId,
+            provider: args.context?.providerId ?? this.currentConfig.providerId,
             contextKey: args.contextKey,
             contextId: args.contextId,
             contextReused: args.contextReused,
@@ -258,13 +266,13 @@ export class AdvisorRuntime {
     }
     async ask(input, invocation) {
         const callId = makeCallId('adv');
-        const config = this.deps.config;
-        const adapter = this.deps.adapter;
+        const config = this.currentConfig;
+        const adapter = this.currentAdapter;
         const model = input.model ?? this.getDefaultModel();
         if (!config.allowedModels.includes(model))
             throw new Error(`Model ${JSON.stringify(model)} is not in allowedModels`);
         if (!MODES.includes(input.mode))
-            throw new Error('mode must be one of 解读, 方案, 推导, 评审');
+            throw new Error(`mode must be one of ${MODES.join(', ')}`);
         if (input.effort !== undefined && input.effort !== null && !EFFORTS.includes(input.effort)) {
             throw new Error('effort must be one of low, medium, high, max');
         }
@@ -695,7 +703,12 @@ export class AdvisorRuntime {
                 stats: context.stats,
                 stopReason: result.stopReason,
             });
-            return { ...base, answer };
+            const suggestedEdits = input.mode === '补丁' ? extractSuggestedEdits(answer) : undefined;
+            return {
+                ...base,
+                answer,
+                ...(suggestedEdits !== undefined ? { suggestedEdits } : {}),
+            };
         });
     }
     async compactContext(context, turns, _session, plan, apiKey, signal, nowIso, reason = 'auto') {
@@ -703,7 +716,7 @@ export class AdvisorRuntime {
             throw new Error('No older turns to summarize');
         if (plan.summaryLimit <= 0)
             throw new Error('No room for a compaction summary');
-        const adapter = this.deps.adapter;
+        const adapter = this.currentAdapter;
         const messages = buildMessages(turns);
         messages.push({
             role: 'user',
@@ -861,9 +874,9 @@ export class AdvisorRuntime {
                     contextKey: key,
                     generation: (context?.generation ?? 0) + 1,
                     parentContextId: context?.id ?? null,
-                    providerId: this.deps.adapter.id,
-                    api: this.deps.adapter.api,
-                    baseUrl: this.deps.adapter.baseUrl,
+                    providerId: this.currentAdapter.id,
+                    api: this.currentAdapter.api,
+                    baseUrl: this.currentAdapter.baseUrl,
                     model: this.getDefaultModel(),
                     systemText: system.text,
                     systemDigest: system.digest,
@@ -877,7 +890,7 @@ export class AdvisorRuntime {
                     await this.archive(context, 'reset', nowIso);
                 await this.deps.store.putContext(fresh);
                 session = await this.persistPointer(session, fresh, nowIso);
-                await this.deps.store.pruneArchived(invocation.sessionId, this.deps.config.maxArchivedContexts);
+                await this.deps.store.pruneArchived(invocation.sessionId, this.currentConfig.maxArchivedContexts);
                 return {
                     action: 'reset', changed: true, contextKey: key, previousContextId: context?.id ?? null,
                     contextId: fresh.id, generation: fresh.generation,
@@ -889,28 +902,28 @@ export class AdvisorRuntime {
             }
             const turns = sortedTurns(this.deps.store.turnsFor(context.id));
             const plan = chooseCompactionPlan(turns, 0, {
-                maxTurns: this.deps.config.maxTurns,
-                maxContextChars: this.deps.config.maxContextChars,
-                compactionSummaryMaxChars: this.deps.config.compactionSummaryMaxChars,
+                maxTurns: this.currentConfig.maxTurns,
+                maxContextChars: this.currentConfig.maxContextChars,
+                compactionSummaryMaxChars: this.currentConfig.compactionSummaryMaxChars,
             }, { manual: true });
             if (!plan) {
                 return { action: 'compact', changed: false, contextKey: context.contextKey, previousContextId: context.id, contextId: context.id, generation: context.generation, note: '没有更早的轮次可压缩；历史保持不变。' };
             }
             let apiKey;
             try {
-                apiKey = await this.deps.resolveCredential(this.deps.config.credentialRef);
+                apiKey = await this.deps.resolveCredential(this.currentConfig.credentialRef);
             }
             catch (error) {
                 return { action: 'compact', changed: false, contextKey: context.contextKey, previousContextId: context.id, contextId: context.id, generation: context.generation, note: `读取凭据失败：${safeErrorText(error)}` };
             }
             if (!apiKey) {
-                return { action: 'compact', changed: false, contextKey: context.contextKey, previousContextId: context.id, contextId: context.id, generation: context.generation, note: `未配置凭据引用 ${this.deps.config.credentialRef}；未压缩。` };
+                return { action: 'compact', changed: false, contextKey: context.contextKey, previousContextId: context.id, contextId: context.id, generation: context.generation, note: `未配置凭据引用 ${this.currentConfig.credentialRef}；未压缩。` };
             }
-            const signal = combineSignals(invocation.signal, this.deps.config.requestTimeoutMs);
+            const signal = combineSignals(invocation.signal, this.currentConfig.requestTimeoutMs);
             try {
                 const result = await this.compactContext(context, turns, session, plan, apiKey, signal, nowIso, 'manual');
                 session = await this.persistPointer(session, result.context, nowIso);
-                await this.deps.store.pruneArchived(invocation.sessionId, this.deps.config.maxArchivedContexts);
+                await this.deps.store.pruneArchived(invocation.sessionId, this.currentConfig.maxArchivedContexts);
                 const baseNote = '已压缩并归档旧上下文；system 快照不变，旧历史后缀缓存需要重建。';
                 return {
                     action: 'compact', changed: true, contextKey: result.context.contextKey, previousContextId: result.oldContextId,

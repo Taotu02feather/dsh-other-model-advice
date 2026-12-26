@@ -158,14 +158,24 @@ export function adviseQuota(snapshot, config, nowMs = Date.now()) {
  * reach the network. Failed refreshes preserve a last known snapshot as stale.
  */
 export class QuotaService {
-    deps;
     snapshot = unavailableQuota();
     inFlight = null;
     timer = null;
     abort = null;
     disposed = false;
+    config;
+    adapter;
+    resolveCredential;
     constructor(deps) {
-        this.deps = deps;
+        this.config = deps.config;
+        this.adapter = deps.adapter;
+        this.resolveCredential = deps.resolveCredential;
+    }
+    updateConfig(config, adapter) {
+        this.config = config;
+        this.adapter = adapter;
+        if (!this.disposed && this.timer !== null)
+            void this.refresh();
     }
     getCurrent() {
         return structuredClone(this.snapshot);
@@ -178,7 +188,7 @@ export class QuotaService {
             return;
         this.timer = setInterval(() => {
             void this.refresh();
-        }, this.deps.config.refreshMs);
+        }, this.config.refreshMs);
         this.timer.unref?.();
         void this.refresh();
     }
@@ -208,7 +218,7 @@ export class QuotaService {
     async refreshOnce() {
         let key;
         try {
-            key = await this.deps.resolveCredential();
+            key = await this.resolveCredential();
         }
         catch (error) {
             return this.fail(error, undefined);
@@ -218,10 +228,10 @@ export class QuotaService {
             return this.getCurrent();
         }
         this.abort = new AbortController();
-        const timeout = AbortSignal.timeout(this.deps.config.requestTimeoutMs);
+        const timeout = AbortSignal.timeout(this.config.requestTimeoutMs);
         const signal = AbortSignal.any([this.abort.signal, timeout]);
         try {
-            const snapshot = await this.deps.adapter.quotaSnapshot(key, signal);
+            const snapshot = await this.adapter.quotaSnapshot(key, signal);
             if (this.disposed)
                 return this.getCurrent();
             this.snapshot = snapshot;

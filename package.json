@@ -1,12 +1,13 @@
 {
   "name": "dsh-other-model-advice",
   "version": "0.1.0",
-  "description": "Host-only DSH plugin for asking a separately configured advisory model with persistent, cache-aware context.",
+  "description": "DSH plugin for asking a separately configured advisory model with persistent, cache-aware context, patch suggestions, and a built-in plugin config panel.",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js",
+    "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -32,7 +33,7 @@
     "node": ">=24.22.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then((fs) => fs.copyFileSync('src/client.js', 'dist/client.js'))\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -46,6 +47,15 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
     }
   }
 }
